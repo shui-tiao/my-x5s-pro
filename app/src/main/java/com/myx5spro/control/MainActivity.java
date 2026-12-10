@@ -11,6 +11,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.content.pm.ShortcutManager;
 import android.media.AudioManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -41,6 +42,7 @@ import com.myx5spro.control.proto.MbbProtocol;
 import com.myx5spro.control.proto.SppChannel;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.function.IntConsumer;
@@ -164,6 +166,11 @@ public class MainActivity extends AppCompatActivity {
     private static final String KEY_AUTO_RESUME = "auto_resume_playback";
     private static final String KEY_ICON_STYLE = "app_icon_style";
     private static final String KEY_THEME_MODE = "theme_mode";
+    private static final String KEY_SHORTCUTS_ENABLED = "launcher_shortcuts_enabled";
+    /** 桌面图标长按快捷菜单：Intent action / 模式 extra / 静态快捷方式 id（见 res/xml/shortcuts.xml）。 */
+    private static final String ACTION_SET_ANC = "com.myx5spro.control.action.SET_ANC";
+    private static final String EXTRA_ANC_MODE = "anc_mode";
+    private static final String[] SHORTCUT_IDS = {"anc_on", "anc_trans", "anc_off"};
     /** 外观主题：跟随系统 / 亮色 / 暗色。 */
     private static final int THEME_SYSTEM = 0;
     private static final int THEME_LIGHT = 1;
@@ -192,6 +199,11 @@ public class MainActivity extends AppCompatActivity {
     private boolean autoResumePlayback;
     private View rowAutoResume;
     private TextView tvAutoResumeState;
+    /** 设置页「桌面长按快捷菜单」开关（默认开启）。 */
+    private boolean shortcutsEnabled;
+    private TextView tvShortcutsState;
+    /** 桌面快捷方式请求的降噪目标：等连接握手完成后下发；-1 表示无。 */
+    private int shortcutPendingAnc = -1;
     /** 外观主题设置行。 */
     private TextView tvThemeModeState;
     private int themeMode = THEME_SYSTEM;
@@ -348,6 +360,16 @@ public class MainActivity extends AppCompatActivity {
         });
         renderAutoResume();
 
+        // ---- 设置页：桌面长按快捷菜单（默认开启）----
+        shortcutsEnabled = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .getBoolean(KEY_SHORTCUTS_ENABLED, true);
+        tvShortcutsState = findViewById(R.id.tv_shortcuts_state);
+        findViewById(R.id.row_shortcuts).setOnClickListener(v ->
+                setShortcutsEnabled(!shortcutsEnabled));
+        // 按偏好同步静态快捷方式启用状态（升级/切换图标别名后需重新对齐）
+        applyShortcutState();
+        renderShortcuts();
+
         // ---- 设置页：外观主题（跟随系统 / 亮色 / 暗色）----
         tvThemeModeState = findViewById(R.id.tv_theme_mode_state);
         findViewById(R.id.row_theme_mode).setOnClickListener(v ->
@@ -407,6 +429,18 @@ public class MainActivity extends AppCompatActivity {
                     resumePlaybackPending = false;
                     mainHandler.postDelayed(MainActivity.this::resumePlayback, 1500);
                 }
+                // 桌面快捷方式请求的降噪切换：等官方握手序列发完（约 1.3s）再写入
+                if (shortcutPendingAnc >= 0) {
+                    final int mode = shortcutPendingAnc;
+                    shortcutPendingAnc = -1;
+                    mainHandler.postDelayed(() -> {
+                        if (channel.isConnected()) {
+                            setAnc(mode);
+                            Toast.makeText(MainActivity.this,
+                                    "正在切换为" + ancModeName(mode), Toast.LENGTH_SHORT).show();
+                        }
+                    }, 1800);
+                }
             }
 
             @Override
@@ -433,6 +467,11 @@ public class MainActivity extends AppCompatActivity {
         registerAclReceiver();
         showPage(PAGE_MAIN);
         updateBanner();
+        // 初始渲染：未读取的电量/设置项显示骨架屏
+        updateUi();
+
+        // 桌面长按快捷菜单进入：解析目标模式（未连接时等连接完成后下发）
+        handleShortcutIntent(getIntent());
 
         if (!hasBtPermission()) {
             requestBtPermission();
@@ -1084,6 +1123,93 @@ public class MainActivity extends AppCompatActivity {
         tvAutoResumeState.setSelected(autoResumePlayback);
     }
 
+    // ------------------------------------------------------------ 桌面长按快捷菜单
+
+    /** 设置页「桌面长按快捷菜单」开关文案。 */
+    private void renderShortcuts() {
+        if (tvShortcutsState == null) {
+            return;
+        }
+        tvShortcutsState.setText(shortcutsEnabled ? "已开启" : "已关闭");
+        tvShortcutsState.setSelected(shortcutsEnabled);
+    }
+
+    /** 设置页开关：保存偏好并立即启用/停用桌面长按快捷菜单。 */
+    private void setShortcutsEnabled(boolean enabled) {
+        shortcutsEnabled = enabled;
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+                .putBoolean(KEY_SHORTCUTS_ENABLED, enabled).apply();
+        applyShortcutState();
+        renderShortcuts();
+        appendLog("桌面长按快捷菜单: " + (enabled ? "开" : "关"));
+        Toast.makeText(this, enabled ? "长按桌面图标可快速切换降噪" : "已关闭长按快捷菜单",
+                Toast.LENGTH_SHORT).show();
+    }
+
+    /**
+     * 按偏好同步静态快捷方式（res/xml/shortcuts.xml）的启用状态。
+     * 切换图标别名后系统会按新别名重新解析静态快捷方式（默认启用），需要重新对齐。
+     */
+    private void applyShortcutState() {
+        ShortcutManager sm = getSystemService(ShortcutManager.class);
+        if (sm == null) {
+            return;
+        }
+        try {
+            List<String> ids = Arrays.asList(SHORTCUT_IDS);
+            if (shortcutsEnabled) {
+                sm.enableShortcuts(ids);
+            } else {
+                sm.disableShortcuts(ids);
+            }
+        } catch (RuntimeException e) {
+            // 个别桌面/系统解析别名快捷方式有延迟，忽略并等下次 onCreate 再对齐
+            appendLog("同步长按快捷菜单状态失败: " + e.getMessage());
+        }
+    }
+
+    /**
+     * 处理桌面长按快捷菜单的 Intent：已连接直接下发；未连接则记下目标，
+     * 等连接握手完成后自动下发（见 onConnected）。处理后清掉 action，
+     * 避免界面重建（如切换深色模式）时重复触发。
+     */
+    private void handleShortcutIntent(Intent intent) {
+        if (intent == null || !ACTION_SET_ANC.equals(intent.getAction())) {
+            return;
+        }
+        int mode;
+        try {
+            mode = Integer.parseInt(intent.getStringExtra(EXTRA_ANC_MODE));
+        } catch (RuntimeException e) {
+            return;
+        }
+        if (mode < EarbudCommands.ANC_OFF || mode > EarbudCommands.ANC_TRANSPARENCY) {
+            return;
+        }
+        intent.setAction(Intent.ACTION_MAIN);
+        String name = ancModeName(mode);
+        appendLog("桌面快捷菜单请求切换为" + name);
+        if (channel.isConnected()) {
+            setAnc(mode);
+            Toast.makeText(this, "正在切换为" + name, Toast.LENGTH_SHORT).show();
+        } else {
+            shortcutPendingAnc = mode;
+            Toast.makeText(this, "连接耳机后切换为" + name, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /** 降噪模式的展示名（快捷菜单提示用）。 */
+    private static String ancModeName(int mode) {
+        switch (mode) {
+            case EarbudCommands.ANC_ON:
+                return "降噪";
+            case EarbudCommands.ANC_TRANSPARENCY:
+                return "通透";
+            default:
+                return "关闭";
+        }
+    }
+
     /** 设置外观主题：保存偏好并立即生效（界面会自动重建）。 */
     private void setThemeMode(int mode) {
         if (mode == themeMode) {
@@ -1198,6 +1324,8 @@ public class MainActivity extends AppCompatActivity {
                 setAliasEnabled(pm, ICON_ALIASES[i], false);
             }
         }
+        // 别名切换后新入口的静态快捷方式恢复默认启用，按偏好重新对齐
+        applyShortcutState();
         Toast.makeText(this, "已切换为" + ICON_NAMES[target] + "图标",
                 Toast.LENGTH_SHORT).show();
         appendLog("应用图标已切换为" + ICON_NAMES[target]);
@@ -1510,25 +1638,25 @@ public class MainActivity extends AppCompatActivity {
         setToggle(tvLdacState, state.ldacOn);
         if (state.ldacOn == EarbudCommands.SWITCH_ON) {
             // 与官方一致：LDAC 与空间音频互斥，开 LDAC 时空间音频不可用
-            setTextWithReveal(tvAudio3dState, "LDAC 下不可用");
+            renderSetting(tvAudio3dState, false, "LDAC 下不可用", SKELETON_RADIUS_TOGGLE_DP);
             tvAudio3dState.setSelected(false);
         } else {
             setToggle(tvAudio3dState, state.audio3d);
         }
 
-        // 快捷操作（芯片文本 = 当前设置）
-        setTextWithReveal(chipTwiceL, state.pinchTwiceL < 0 ? "未读取"
-                : EarbudState.pinchTwiceText(state.pinchTwiceL));
-        setTextWithReveal(chipTwiceR, state.pinchTwiceR < 0 ? "未读取"
-                : EarbudState.pinchTwiceText(state.pinchTwiceR));
-        setTextWithReveal(chipThreeL, state.pinchThreeL < 0 ? "未读取"
-                : EarbudState.pinchThreeText(state.pinchThreeL));
-        setTextWithReveal(chipThreeR, state.pinchThreeR < 0 ? "未读取"
-                : EarbudState.pinchThreeText(state.pinchThreeR));
-        setTextWithReveal(chipHold, state.holdNormal < 0 ? "未读取"
-                : EarbudState.holdText(state.holdNormal));
-        setTextWithReveal(chipCycle, holdCycleShort(state.holdCycleL >= 0
-                ? state.holdCycleL : state.holdCycleR));
+        // 快捷操作（芯片文本 = 当前设置，未读取显示骨架屏）
+        renderSetting(chipTwiceL, state.pinchTwiceL < 0,
+                EarbudState.pinchTwiceText(state.pinchTwiceL), SKELETON_RADIUS_CHIP_DP);
+        renderSetting(chipTwiceR, state.pinchTwiceR < 0,
+                EarbudState.pinchTwiceText(state.pinchTwiceR), SKELETON_RADIUS_CHIP_DP);
+        renderSetting(chipThreeL, state.pinchThreeL < 0,
+                EarbudState.pinchThreeText(state.pinchThreeL), SKELETON_RADIUS_CHIP_DP);
+        renderSetting(chipThreeR, state.pinchThreeR < 0,
+                EarbudState.pinchThreeText(state.pinchThreeR), SKELETON_RADIUS_CHIP_DP);
+        renderSetting(chipHold, state.holdNormal < 0,
+                EarbudState.holdText(state.holdNormal), SKELETON_RADIUS_CHIP_DP);
+        int cycleValue = state.holdCycleL >= 0 ? state.holdCycleL : state.holdCycleR;
+        renderSetting(chipCycle, cycleValue < 0, holdCycleShort(cycleValue), SKELETON_RADIUS_CHIP_DP);
 
         // 设置页：设备信息
         StringBuilder info = new StringBuilder();
@@ -1553,15 +1681,16 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    /** 渲染一列电量：未知显示 --，充电中在下方标注。 */
+    /** 渲染一列电量：未知显示骨架屏，充电中在下方标注。 */
     private void renderBattery(TextView tv, ProgressBar bar, TextView stateTv,
                                int value, boolean charging) {
         if (value < 0) {
-            setTextIfChanged(tv, "--");
+            showSkeleton(tv, SKELETON_RADIUS_BATTERY_DP);
             bar.setProgress(0);
             setTextIfChanged(stateTv, "");
             return;
         }
+        hideSkeleton(tv);
         setTextIfChanged(tv, value + "%");
         bar.setProgress(value);
         setTextIfChanged(stateTv, charging ? "充电中" : "");
@@ -1578,20 +1707,24 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * 设置项文案写入：从「未读取」变成真实值时播放一次渐显动效
+     * 设置项渲染：未读取 → 骨架屏占位；读到值 → 移除骨架屏并播放一次渐显动效
      * （淡入 + 轻微放大，320ms），其余情况静默更新。
      */
-    private void setTextWithReveal(TextView tv, CharSequence text) {
+    private void renderSetting(TextView tv, boolean unread, CharSequence text, float radiusDp) {
+        if (unread) {
+            showSkeleton(tv, radiusDp);
+            return;
+        }
+        boolean wasSkeleton = hideSkeleton(tv);
         if (text == null) {
             text = "";
         }
         CharSequence old = tv.getText() == null ? "" : tv.getText().toString();
-        if (text.equals(old)) {
+        if (text.equals(old) && !wasSkeleton) {
             return;
         }
-        boolean wasUnread = "未读取".contentEquals(old);
         tv.setText(text);
-        if (wasUnread && !"未读取".contentEquals(text)) {
+        if (wasSkeleton) {
             tv.animate().cancel();
             tv.setAlpha(0f);
             tv.setScaleX(0.94f);
@@ -1603,14 +1736,49 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    /** 开关行状态文案：协议里 1=开、0=关、-1=未读取。 */
+    /** 骨架屏圆角，与芯片 / 开关行 / 电量数字的背景形状保持一致。 */
+    private static final float SKELETON_RADIUS_CHIP_DP = 18f;
+    private static final float SKELETON_RADIUS_TOGGLE_DP = 12f;
+    private static final float SKELETON_RADIUS_BATTERY_DP = 8f;
+
+    /** 显示骨架屏：清空文字并叠加微光占位（值未读取时调用，可重复调用）。 */
+    private void showSkeleton(TextView tv, float radiusDp) {
+        setTextIfChanged(tv, "");
+        Object tag = tv.getTag();
+        ShimmerDrawable d;
+        if (tag instanceof ShimmerDrawable) {
+            d = (ShimmerDrawable) tag;
+        } else {
+            float density = getResources().getDisplayMetrics().density;
+            d = new ShimmerDrawable(radiusDp * density,
+                    ContextCompat.getColor(this, R.color.skeleton_base),
+                    ContextCompat.getColor(this, R.color.skeleton_highlight));
+            tv.setTag(d);
+            tv.setForeground(d);
+        }
+        d.start();
+    }
+
+    /** 移除骨架屏；返回移除前是否处于骨架屏状态（用于决定是否播放渐显动效）。 */
+    private boolean hideSkeleton(TextView tv) {
+        Object tag = tv.getTag();
+        if (!(tag instanceof ShimmerDrawable)) {
+            return false;
+        }
+        ((ShimmerDrawable) tag).stop();
+        tv.setTag(null);
+        tv.setForeground(null);
+        return true;
+    }
+
+    /** 开关行状态文案：协议里 1=开、0=关、-1=未读取（骨架屏）。 */
     private void setToggle(TextView tv, int v) {
         if (v < 0) {
-            setTextWithReveal(tv, "未读取");
+            renderSetting(tv, true, null, SKELETON_RADIUS_TOGGLE_DP);
             tv.setSelected(false);
         } else {
             boolean on = v == EarbudCommands.SWITCH_ON;
-            setTextWithReveal(tv, on ? "已开启" : "已关闭");
+            renderSetting(tv, false, on ? "已开启" : "已关闭", SKELETON_RADIUS_TOGGLE_DP);
             tv.setSelected(on);
         }
     }
@@ -1627,7 +1795,7 @@ public class MainActivity extends AppCompatActivity {
             case 4:
                 return "关闭/透传";
             default:
-                return v < 0 ? "未读取" : "未知";
+                return "未知";
         }
     }
 
@@ -1642,6 +1810,17 @@ public class MainActivity extends AppCompatActivity {
     }
 
     // ------------------------------------------------------------ 生命周期
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        // singleTask：应用已在后台时，桌面快捷菜单通过这里进入
+        setIntent(intent);
+        handleShortcutIntent(intent);
+        if (!channel.isConnected() && !connecting && hasBtPermission()) {
+            refresh();
+        }
+    }
 
     @Override
     protected void onResume() {

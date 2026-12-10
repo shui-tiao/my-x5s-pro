@@ -17,4 +17,7 @@
     <color name="accent_text">#4ED8A0</color>
     <color name="warn">#E8B34B</color>
     <color name="warn_dim">#352B14</color>
+    <!-- 骨架屏：底色 + 扫光高光 -->
+    <color name="skeleton_base">#1E2631</color>
+    <color name="skeleton_highlight">#2D3846</color>
 </resources>

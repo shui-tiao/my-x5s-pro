@@ -1,4 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">我的X5s Pro</string>
+    <!-- 桌面图标长按快捷菜单 -->
+    <string name="shortcut_anc_on_short">降噪</string>
+    <string name="shortcut_anc_on_long">切换为降噪</string>
+    <string name="shortcut_anc_trans_short">通透</string>
+    <string name="shortcut_anc_trans_long">切换为通透</string>
+    <string name="shortcut_anc_off_short">关闭</string>
+    <string name="shortcut_anc_off_long">关闭降噪</string>
 </resources>

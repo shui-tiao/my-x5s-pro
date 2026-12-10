@@ -18,6 +18,9 @@
     <color name="accent_text">#0E8A62</color>
     <color name="warn">#B07B1A</color>
     <color name="warn_dim">#FBF0D9</color>
+    <!-- 骨架屏：底色 + 扫光高光 -->
+    <color name="skeleton_base">#E4E9F0</color>
+    <color name="skeleton_highlight">#F8FAFC</color>
     <!-- 应用图标背景：深色底 / 浅色底 -->
     <color name="icon_bg_dark">#000000</color>
     <color name="icon_bg_light">#FFFFFF</color>

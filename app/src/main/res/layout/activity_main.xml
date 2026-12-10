@@ -176,7 +176,9 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="6dp"
-                                android:text="--"
+                                android:gravity="center"
+                                android:minWidth="56dp"
+                                android:text=""
                                 android:textColor="@color/text_primary"
                                 android:textSize="22sp"
                                 android:textStyle="bold" />
@@ -228,7 +230,9 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="6dp"
-                                android:text="--"
+                                android:gravity="center"
+                                android:minWidth="56dp"
+                                android:text=""
                                 android:textColor="@color/text_primary"
                                 android:textSize="22sp"
                                 android:textStyle="bold" />
@@ -280,7 +284,9 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="6dp"
-                                android:text="--"
+                                android:gravity="center"
+                                android:minWidth="56dp"
+                                android:text=""
                                 android:textColor="@color/text_primary"
                                 android:textSize="22sp"
                                 android:textStyle="bold" />
@@ -530,11 +536,13 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:background="@drawable/bg_toggle_row"
+                            android:gravity="center"
+                            android:minWidth="64dp"
                             android:paddingLeft="12dp"
                             android:paddingRight="12dp"
                             android:paddingTop="6dp"
                             android:paddingBottom="6dp"
-                            android:text="未读取"
+                            android:text=""
                             android:textColor="@color/toggle_state"
                             android:textSize="13sp"
                             android:textStyle="bold" />
@@ -572,11 +580,13 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:background="@drawable/bg_toggle_row"
+                            android:gravity="center"
+                            android:minWidth="64dp"
                             android:paddingLeft="12dp"
                             android:paddingRight="12dp"
                             android:paddingTop="6dp"
                             android:paddingBottom="6dp"
-                            android:text="未读取"
+                            android:text=""
                             android:textColor="@color/toggle_state"
                             android:textSize="13sp"
                             android:textStyle="bold" />
@@ -621,7 +631,7 @@
                             android:layout_marginRight="4dp"
                             android:layout_weight="1"
                             android:gravity="center"
-                            android:text="未读取" />
+                            android:text="" />
 
                         <TextView
                             android:id="@+id/chip_twice_r"
@@ -631,7 +641,7 @@
                             android:layout_marginLeft="4dp"
                             android:layout_weight="1"
                             android:gravity="center"
-                            android:text="未读取" />
+                            android:text="" />
                     </LinearLayout>
 
                     <LinearLayout
@@ -657,7 +667,7 @@
                             android:layout_marginRight="4dp"
                             android:layout_weight="1"
                             android:gravity="center"
-                            android:text="未读取" />
+                            android:text="" />
 
                         <TextView
                             android:id="@+id/chip_three_r"
@@ -667,7 +677,7 @@
                             android:layout_marginLeft="4dp"
                             android:layout_weight="1"
                             android:gravity="center"
-                            android:text="未读取" />
+                            android:text="" />
                     </LinearLayout>
 
                     <LinearLayout
@@ -692,7 +702,7 @@
                             android:layout_marginLeft="8dp"
                             android:layout_weight="1"
                             android:gravity="center"
-                            android:text="未读取" />
+                            android:text="" />
                     </LinearLayout>
 
                     <LinearLayout
@@ -717,7 +727,7 @@
                             android:layout_marginLeft="8dp"
                             android:layout_weight="1"
                             android:gravity="center"
-                            android:text="未读取" />
+                            android:text="" />
                     </LinearLayout>
                 </LinearLayout>
 
@@ -1086,6 +1096,63 @@
                             android:paddingTop="6dp"
                             android:paddingBottom="6dp"
                             android:text="已关闭"
+                            android:textColor="@color/toggle_state"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <LinearLayout
+                    style="@style/Widget_Earbuds_Card"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <TextView
+                        style="@style/Widget_Earbuds_CardTitle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="桌面快捷方式" />
+
+                    <LinearLayout
+                        android:id="@+id/row_shortcuts"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingTop="12dp">
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                style="@style/Widget_Earbuds_RowTitle"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="长按图标快捷菜单" />
+
+                            <TextView
+                                style="@style/Widget_Earbuds_RowSub"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="长按桌面图标快速切换降噪 / 通透 / 关闭" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/tv_shortcuts_state"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:background="@drawable/bg_toggle_row"
+                            android:paddingLeft="12dp"
+                            android:paddingRight="12dp"
+                            android:paddingTop="6dp"
+                            android:paddingBottom="6dp"
+                            android:text="已开启"
                             android:textColor="@color/toggle_state"
                             android:textSize="13sp"
                             android:textStyle="bold" />

@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 桌面图标长按快捷菜单：降噪 / 通透 / 关闭。
+     启用状态由设置页开关通过 ShortcutManager enable/disableShortcuts 控制。 -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_anc_on"
+        android:shortcutId="anc_on"
+        android:shortcutLongLabel="@string/shortcut_anc_on_long"
+        android:shortcutShortLabel="@string/shortcut_anc_on_short">
+        <intent
+            android:action="com.myx5spro.control.action.SET_ANC"
+            android:targetClass="com.myx5spro.control.MainActivity"
+            android:targetPackage="com.myx5spro.control">
+            <extra
+                android:name="anc_mode"
+                android:value="1" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_anc_trans"
+        android:shortcutId="anc_trans"
+        android:shortcutLongLabel="@string/shortcut_anc_trans_long"
+        android:shortcutShortLabel="@string/shortcut_anc_trans_short">
+        <intent
+            android:action="com.myx5spro.control.action.SET_ANC"
+            android:targetClass="com.myx5spro.control.MainActivity"
+            android:targetPackage="com.myx5spro.control">
+            <extra
+                android:name="anc_mode"
+                android:value="2" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_anc_off"
+        android:shortcutId="anc_off"
+        android:shortcutLongLabel="@string/shortcut_anc_off_long"
+        android:shortcutShortLabel="@string/shortcut_anc_off_short">
+        <intent
+            android:action="com.myx5spro.control.action.SET_ANC"
+            android:targetClass="com.myx5spro.control.MainActivity"
+            android:targetPackage="com.myx5spro.control">
+            <extra
+                android:name="anc_mode"
+                android:value="0" />
+        </intent>
+    </shortcut>
+</shortcuts>

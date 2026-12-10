@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 快捷菜单图标：深色圆底 + 白色通透图标 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="oval">
+            <solid android:color="#171D26" />
+        </shape>
+    </item>
+    <item
+        android:bottom="12dp"
+        android:drawable="@drawable/ic_transparency"
+        android:left="12dp"
+        android:right="12dp"
+        android:top="12dp" />
+</layer-list>
