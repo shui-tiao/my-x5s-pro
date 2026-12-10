@@ -11,7 +11,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.content.pm.ShortcutInfo;
 import android.content.pm.ShortcutManager;
+import android.graphics.drawable.Icon;
 import android.media.AudioManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -42,7 +44,6 @@ import com.myx5spro.control.proto.MbbProtocol;
 import com.myx5spro.control.proto.SppChannel;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.function.IntConsumer;
@@ -167,10 +168,9 @@ public class MainActivity extends AppCompatActivity {
     private static final String KEY_ICON_STYLE = "app_icon_style";
     private static final String KEY_THEME_MODE = "theme_mode";
     private static final String KEY_SHORTCUTS_ENABLED = "launcher_shortcuts_enabled";
-    /** 桌面图标长按快捷菜单：Intent action / 模式 extra / 静态快捷方式 id（见 res/xml/shortcuts.xml）。 */
+    /** 桌面图标长按快捷菜单：Intent action 与模式 extra（详见 applyShortcutState）。 */
     private static final String ACTION_SET_ANC = "com.myx5spro.control.action.SET_ANC";
     private static final String EXTRA_ANC_MODE = "anc_mode";
-    private static final String[] SHORTCUT_IDS = {"anc_on", "anc_trans", "anc_off"};
     /** 外观主题：跟随系统 / 亮色 / 暗色。 */
     private static final int THEME_SYSTEM = 0;
     private static final int THEME_LIGHT = 1;
@@ -202,8 +202,11 @@ public class MainActivity extends AppCompatActivity {
     /** 设置页「桌面长按快捷菜单」开关（默认开启）。 */
     private boolean shortcutsEnabled;
     private TextView tvShortcutsState;
+    private TextView tvShortcutsHint;
     /** 桌面快捷方式请求的降噪目标：等连接握手完成后下发；-1 表示无。 */
     private int shortcutPendingAnc = -1;
+    /** 上次发布是否成功绑定到图标别名（false 表示退化为包级发布，避免自愈误判重发）。 */
+    private boolean shortcutsBoundToAlias;
     /** 外观主题设置行。 */
     private TextView tvThemeModeState;
     private int themeMode = THEME_SYSTEM;
@@ -364,6 +367,7 @@ public class MainActivity extends AppCompatActivity {
         shortcutsEnabled = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                 .getBoolean(KEY_SHORTCUTS_ENABLED, true);
         tvShortcutsState = findViewById(R.id.tv_shortcuts_state);
+        tvShortcutsHint = findViewById(R.id.tv_shortcuts_hint);
         findViewById(R.id.row_shortcuts).setOnClickListener(v ->
                 setShortcutsEnabled(!shortcutsEnabled));
         // 按偏好同步静态快捷方式启用状态（升级/切换图标别名后需重新对齐）
@@ -1132,6 +1136,16 @@ public class MainActivity extends AppCompatActivity {
         }
         tvShortcutsState.setText(shortcutsEnabled ? "已开启" : "已关闭");
         tvShortcutsState.setSelected(shortcutsEnabled);
+        if (!shortcutsEnabled && tvShortcutsHint != null) {
+            tvShortcutsHint.setText("已关闭，长按桌面图标不再显示快捷菜单");
+        }
+    }
+
+    /** 设置页开关下方的状态提示：直接把发布结果告诉用户，便于判断桌面为何没有菜单。 */
+    private void setShortcutsHint(String text) {
+        if (tvShortcutsHint != null) {
+            setTextIfChanged(tvShortcutsHint, text);
+        }
     }
 
     /** 设置页开关：保存偏好并立即启用/停用桌面长按快捷菜单。 */
@@ -1147,8 +1161,13 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * 按偏好同步静态快捷方式（res/xml/shortcuts.xml）的启用状态。
-     * 切换图标别名后系统会按新别名重新解析静态快捷方式（默认启用），需要重新对齐。
+     * 按偏好同步桌面长按快捷菜单。
+     *
+     * <p>改用<b>动态快捷方式</b>：静态 shortcuts 声明在 {@code activity-alias} 上时，
+     * 系统的快捷方式服务不会为别名索引这些条目，桌面（尤其是荣耀/小米等国产桌面）
+     * 长按图标自然什么也拿不到。动态快捷方式在运行时发布，并显式用
+     * {@link ShortcutInfo.Builder#setActivity(ComponentName)} 绑定到<b>当前启用的图标别名</b>，
+     * 桌面查询的就是这个组件，因此可以正常弹出。
      */
     private void applyShortcutState() {
         ShortcutManager sm = getSystemService(ShortcutManager.class);
@@ -1156,16 +1175,124 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         try {
-            List<String> ids = Arrays.asList(SHORTCUT_IDS);
-            if (shortcutsEnabled) {
-                sm.enableShortcuts(ids);
+            if (!shortcutsEnabled) {
+                sm.removeAllDynamicShortcuts();
+                appendLog("桌面长按快捷菜单: 已移除");
+                return;
+            }
+            ComponentName activity = enabledLauncherComponent();
+            List<ShortcutInfo> shortcuts = buildShortcuts(activity);
+            if (shortcuts.isEmpty()) {
+                return;
+            }
+            if (sm.getMaxShortcutCountPerActivity() <= 0) {
+                appendLog("当前系统不支持应用快捷方式（上限 0），长按菜单不可用");
+                setShortcutsHint("当前系统不支持应用快捷方式，长按菜单不可用");
+                return;
+            }
+            // setDynamicShortcuts 会整体替换本应用的动态快捷方式，无需先删再建
+            if (activity != null) {
+                try {
+                    sm.setDynamicShortcuts(shortcuts);
+                    shortcutsBoundToAlias = true;
+                } catch (IllegalArgumentException e) {
+                    // 个别系统不接受把动态快捷方式挂到别名上，退回包级发布（由系统选定入口）
+                    appendLog("别名挂载失败（" + e.getMessage() + "），改为包级发布");
+                    sm.setDynamicShortcuts(buildShortcuts(null));
+                    shortcutsBoundToAlias = false;
+                }
             } else {
-                sm.disableShortcuts(ids);
+                sm.setDynamicShortcuts(shortcuts);
+                shortcutsBoundToAlias = false;
+            }
+            String target = activity == null ? "系统默认入口"
+                    : ICON_NAMES[iconStyleIndex(iconStyle)];
+            setShortcutsHint("已发布 3 个快捷方式（绑定 " + target + "），长按该图标即可看到");
+            appendLog("长按菜单已发布 " + shortcuts.size() + " 项到 "
+                    + (activity == null ? "包级" : activity.getClassName())
+                    + "（系统上限 " + sm.getMaxShortcutCountPerActivity() + "）");
+        } catch (RuntimeException e) {
+            appendLog("发布长按菜单失败: " + e.getMessage());
+            setShortcutsHint("发布失败：" + e.getMessage());
+        }
+    }
+
+    /**
+     * 回到前台时自愈：已开启但动态快捷方式缺失 / 数量不对 / 绑定到了旧图标别名，就重新发布。
+     * 只做检查，不每次都重发，避免桌面长按菜单闪动。
+     */
+    private void ensureShortcutsPublished() {
+        if (!shortcutsEnabled) {
+            return;
+        }
+        ShortcutManager sm = getSystemService(ShortcutManager.class);
+        if (sm == null) {
+            return;
+        }
+        try {
+            List<ShortcutInfo> current = sm.getDynamicShortcuts();
+            ComponentName expected = shortcutsBoundToAlias ? enabledLauncherComponent() : null;
+            boolean ok = current.size() == 3;
+            if (ok && expected != null) {
+                for (ShortcutInfo info : current) {
+                    if (!expected.equals(info.getActivity())) {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if (!ok) {
+                appendLog("检测到长按菜单缺失或绑定过期，重新发布");
+                applyShortcutState();
             }
         } catch (RuntimeException e) {
-            // 个别桌面/系统解析别名快捷方式有延迟，忽略并等下次 onCreate 再对齐
-            appendLog("同步长按快捷菜单状态失败: " + e.getMessage());
+            appendLog("检查长按菜单状态失败: " + e.getMessage());
         }
+    }
+
+    /** 当前启用的桌面图标别名组件（长按菜单挂载到它上面）。 */
+    private ComponentName enabledLauncherComponent() {
+        PackageManager pm = getPackageManager();
+        for (int i = 0; i < ICON_ALIASES.length; i++) {
+            int state = pm.getComponentEnabledSetting(new ComponentName(this, ICON_ALIASES[i]));
+            boolean enabled = state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                    || (state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+                    && i == ICON_DEFAULT_INDEX);
+            if (enabled) {
+                return new ComponentName(this, ICON_ALIASES[i]);
+            }
+        }
+        return null;
+    }
+
+    /** 构造降噪 / 通透 / 关闭三个动态快捷方式；activity 为空时按包级发布。 */
+    private List<ShortcutInfo> buildShortcuts(ComponentName activity) {
+        String[] shortIds = {"anc_on", "anc_trans", "anc_off"};
+        int[] modes = {EarbudCommands.ANC_ON, EarbudCommands.ANC_TRANSPARENCY,
+                EarbudCommands.ANC_OFF};
+        int[] shortLabels = {R.string.shortcut_anc_on_short, R.string.shortcut_anc_trans_short,
+                R.string.shortcut_anc_off_short};
+        int[] longLabels = {R.string.shortcut_anc_on_long, R.string.shortcut_anc_trans_long,
+                R.string.shortcut_anc_off_long};
+        int[] icons = {R.drawable.ic_shortcut_anc_on, R.drawable.ic_shortcut_anc_trans,
+                R.drawable.ic_shortcut_anc_off};
+        List<ShortcutInfo> list = new ArrayList<>();
+        for (int i = 0; i < shortIds.length; i++) {
+            Intent intent = new Intent(this, MainActivity.class);
+            intent.setAction(ACTION_SET_ANC);
+            intent.putExtra(EXTRA_ANC_MODE, String.valueOf(modes[i]));
+            ShortcutInfo.Builder builder = new ShortcutInfo.Builder(this, shortIds[i])
+                    .setShortLabel(getString(shortLabels[i]))
+                    .setLongLabel(getString(longLabels[i]))
+                    .setIcon(Icon.createWithResource(this, icons[i]))
+                    .setIntent(intent)
+                    .setRank(i);
+            if (activity != null) {
+                builder.setActivity(activity);
+            }
+            list.add(builder.build());
+        }
+        return list;
     }
 
     /**
@@ -1825,6 +1952,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        ensureShortcutsPublished();
         // 首次进入由 onCreate 负责连接；之后每次从后台回到前台都自动重连/刷新，
         // 省掉手动点「刷新状态」（官方 APP 常会抢占 SPP 导致回来时连接已断）。
         if (firstResume) {
