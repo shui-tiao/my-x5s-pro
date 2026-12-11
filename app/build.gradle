@@ -2,6 +2,14 @@ plugins {
     id 'com.android.application'
 }
 
+// 正式签名：项目根目录 keystore.properties（不入库）存在时，release 用它签名；
+// 缺失时回退 debug 密钥，保证任何人 clone 后都能直接构建安装包。
+def keystoreProps = new Properties()
+def keystorePropsFile = rootProject.file("keystore.properties")
+if (keystorePropsFile.exists()) {
+    keystorePropsFile.withInputStream { keystoreProps.load(it) }
+}
+
 android {
     namespace 'com.myx5spro.control'
     compileSdk 34
@@ -14,11 +22,23 @@ android {
         versionName "1.1.1"
     }
 
+    signingConfigs {
+        if (keystorePropsFile.exists()) {
+            releaseKey {
+                storeFile file(keystoreProps['storeFile'])
+                storePassword keystoreProps['storePassword']
+                keyAlias keystoreProps['keyAlias']
+                keyPassword keystoreProps['keyPassword']
+            }
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled false
-            // 本机没有正式签名密钥，release 复用 debug 密钥以便直接安装
-            signingConfig signingConfigs.debug
+            // 有正式密钥用正式密钥，否则退回 debug 密钥（签名不同需先卸载旧版再装）
+            signingConfig keystorePropsFile.exists()
+                    ? signingConfigs.releaseKey : signingConfigs.debug
         }
     }
 
