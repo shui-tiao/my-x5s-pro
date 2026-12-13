@@ -317,9 +317,12 @@ public class SppChannel {
         }
         if (otaExclusive && frame.length > 5) {
             int sid = frame[4] & 0xFF;
-            boolean devType = sid == 0x01 && (frame[5] & 0xFF) == 0x3E;
-            if (sid != 0x09 && !devType) {
-                // 刷写期间任何 2B/01 查询帧都可能插进 09 04 数据流，统一在这里兜底丢弃
+            int sub = frame[5] & 0xFF;
+            boolean handshake = sid == 0x01
+                    && (sub == 0x3E || sub == 0x3F || sub == 0x40);
+            if (sid != 0x09 && !handshake) {
+                // 刷写期间任何 2B/01 查询帧都可能插进 09 04 数据流，统一在这里兜底丢弃；
+                // 但 OTA 专用的 01 3F/01 40 会话握手必须放行。
                 if (logIt) {
                     log("刷写期间丢弃非 OTA 帧: " + MbbProtocol.hex(frame));
                 }

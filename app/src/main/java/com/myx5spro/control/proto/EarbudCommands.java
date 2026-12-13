@@ -131,6 +131,56 @@ public final class EarbudCommands {
         return MbbProtocol.frame(new byte[]{0x01, 0x3e, 0x01, 0x04, 0x00, 0x00, 0x00, (byte) 0x82});
     }
 
+    /**
+     * OTA 专用握手第一帧：{@code 01 3F}。
+     *
+     * <p>参考工具 {@code X5sEmu flash} 在 {@code 09 01} 前固定发送这一帧（内容为占位字节，
+     * 真机接受任意构造，只用于建立升级会话），随后发 {@link #otaHandshakeConfirm()}。
+     * 1.2.4 只发了普通 devType {@code 01 3E}，真机 1.1.63.2 对 {@code 09 01} 回 109003；
+     * 这里补上参考工具实测可用的 OTA 握手。
+     */
+    public static byte[] otaHandshakeOpen() {
+        byte[] p = new byte[4 + 32 + 2 + 8 + 8 + 64];
+        int i = 0;
+        p[i++] = 0x01;
+        p[i++] = 0x3F;
+        p[i++] = 0x01;
+        p[i++] = 0x20;
+        for (int k = 0; k < 32; k++) {
+            p[i++] = 0x41;
+        }
+        p[i++] = 0x02;
+        p[i++] = 0x08;
+        for (int k = 0; k < 8; k++) {
+            p[i++] = 0x42;
+        }
+        p[i++] = 0x03;
+        p[i++] = 0x04;
+        p[i++] = 0x6B;
+        p[i++] = 0x1D;
+        p[i++] = (byte) 0xF8;
+        p[i++] = 0x00;
+        p[i++] = 0x04;
+        p[i++] = 0x40;
+        for (int k = 0; k < 64; k++) {
+            p[i++] = 0x43;
+        }
+        return MbbProtocol.frame(p);
+    }
+
+    /** OTA 专用握手第二帧：{@code 01 40 03 10 <16×44>}。 */
+    public static byte[] otaHandshakeConfirm() {
+        byte[] p = new byte[4 + 16];
+        p[0] = 0x01;
+        p[1] = 0x40;
+        p[2] = 0x03;
+        p[3] = 0x10;
+        for (int k = 0; k < 16; k++) {
+            p[4 + k] = 0x44;
+        }
+        return MbbProtocol.frame(p);
+    }
+
     /** 任意子命令的「查询」帧：2B xx 01 00。 */
     public static byte[] subCmdQueryFrame(int subCmd) {
         byte[] payload = {0x2B, (byte) subCmd, 0x01, 0x00};

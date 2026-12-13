@@ -132,9 +132,12 @@ public class FirmwareFlasher {
                 finish(false, true, "已取消");
                 return;
             }
-            // 复用官方会话建立帧，避免设备把 09 01 当成越权请求
-            channel.sendRaw(EarbudCommands.devTypeFrame());
-            sleep(200);
+            // OTA 专用会话握手：参考工具实测必须先发 01 3F / 01 40，
+            // 只发普通 devType(01 3E) 时，部分固件会对 09 01 回 109003。
+            channel.sendRaw(EarbudCommands.otaHandshakeOpen());
+            sleep(150);
+            channel.sendRaw(EarbudCommands.otaHandshakeConfirm());
+            sleep(250);
 
             stage("正在协商升级…");
             byte[] request = otaRequestFrame(reportVersion);
