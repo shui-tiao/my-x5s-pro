@@ -386,7 +386,8 @@ public class FirmwareFlasher {
     /** {@code 09 01 01 <len> <版本> 02 02 32 00 03 01 00}。 */
     static byte[] otaRequestFrame(String version) {
         byte[] v = version.getBytes(StandardCharsets.US_ASCII);
-        byte[] payload = new byte[4 + v.length + 6];
+        // 头部 4 字节（09 01 01 len）+ 版本串 + 尾部 7 字节（02 02 32 00 03 01 00）
+        byte[] payload = new byte[4 + v.length + 7];
         int i = 0;
         payload[i++] = CMD_OTA;
         payload[i++] = SUB_REQUEST;
