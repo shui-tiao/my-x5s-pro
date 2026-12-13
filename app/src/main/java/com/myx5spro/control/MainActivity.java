@@ -571,8 +571,9 @@ public class MainActivity extends AppCompatActivity {
         if (page == PAGE_FLASH) {
             renderFlashPage();
             if (channel.isConnected()) {
-                // 进页面时补读一次身份帧，确保「当前固件」是最新的
+                // 补读身份帧与 01 07 能力清单：固件版本（tag7）只能从 01 07 应答拿到
                 channel.sendRaw(EarbudCommands.identityFrame());
+                channel.sendRaw(EarbudCommands.handshakeFrames()[3]);
             }
         }
     }
@@ -991,6 +992,7 @@ public class MainActivity extends AppCompatActivity {
         }
         EarbudCommands.parseDeviceInfo(payload, state, diag);
         CommandCatalog.parseIdentity(payload, state, diag);
+        CommandCatalog.parseVersionInfo(payload, state, diag);
         // 属性块：EQ / LDAC / 空间环绕声都走这里（2B 6D/6E、2B 1A/1B、2B 75/76 在本固件上无应答）
         EarbudCommands.Property prop = EarbudCommands.parseProperty(payload);
         if (prop != null && prop.value < 0) {
@@ -1900,9 +1902,6 @@ public class MainActivity extends AppCompatActivity {
             cur.append(connected ? "当前固件 " : "上次读取 ");
             cur.append(current);
         }
-        if (state.model != null && state.model.length() > 0) {
-            cur.append(" · ").append(state.model);
-        }
         tvFlashCurrent.setText(cur.toString());
 
         for (FirmwareCatalog.Entry entry : firmwareEntries) {
@@ -1945,9 +1944,11 @@ public class MainActivity extends AppCompatActivity {
         if (flashInProgress) {
             hint = "刷写进行中，请勿断开连接或操作耳机";
         } else if (!connected) {
-            hint = "请先在主页连接耳机（刷机需要设备当前版本）";
+            hint = "请先在主页连接耳机";
         } else if (current == null || current.isEmpty()) {
-            hint = "正在读取当前固件版本，请稍候";
+            hint = selectedFirmware == null
+                    ? "未读到当前版本，选择版本后仍可按 1.1.99.9 上报（1.1.x 设备可用）"
+                    : "未读到当前版本，将按 1.1.99.9 上报（1.1.x 设备可用，1.4.x 会被拒绝）";
         } else if (selectedFirmware == null) {
             hint = "请在上方选择要刷入的版本";
         } else if (crossMajor) {
@@ -1976,7 +1977,8 @@ public class MainActivity extends AppCompatActivity {
         }
         String current = state.firmwareVersion;
         if (current == null || current.isEmpty()) {
-            return false;
+            // 读不到版本时仍允许刷：按 1.1.99.9 上报，设备若更高会用 109019 拒绝，不会写坏
+            return true;
         }
         return !FirmwareCatalog.crossMajor(selectedFirmware.version, current);
     }
@@ -1998,6 +2000,10 @@ public class MainActivity extends AppCompatActivity {
                 + "• 刷写过程中请勿断开蓝牙、勿操作耳机\n"
                 + "• 完成后耳机会自动重启（约 1–2 分钟）\n\n"
                 + "目标版本：" + entry.version;
+        if (state.firmwareVersion == null || state.firmwareVersion.isEmpty()) {
+            message += "\n\n注意：未读取到设备当前版本，将按 1.1.99.9 上报；"
+                    + "若耳机实际版本更高，设备会拒绝并提示 109019。";
+        }
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("确定要进行刷机操作吗？")
                 .setMessage(message)
@@ -2044,11 +2050,8 @@ public class MainActivity extends AppCompatActivity {
             Toast.makeText(this, "耳机未连接", Toast.LENGTH_SHORT).show();
             return;
         }
-        if (current == null || current.isEmpty()) {
-            Toast.makeText(this, "尚未读取到设备当前版本，请先刷新", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        if (FirmwareCatalog.crossMajor(entry.version, current)) {
+        boolean versionKnown = current != null && !current.isEmpty();
+        if (versionKnown && FirmwareCatalog.crossMajor(entry.version, current)) {
             new AlertDialog.Builder(this)
                     .setTitle("已阻止跨大版本刷写")
                     .setMessage("设备当前为 " + current + "，所选固件为 " + entry.version
@@ -2057,7 +2060,11 @@ public class MainActivity extends AppCompatActivity {
                     .show();
             return;
         }
-        final String report = FirmwareCatalog.otaReportVersion(entry.version, current);
+        // 版本未知时按 1.1.99.9 上报：对任何 1.1.x 设备都 ≥ 当前版本；
+        // 若设备更高（如 1.4.x）设备会回 109019 拒绝，不会写入
+        final String report = versionKnown
+                ? FirmwareCatalog.otaReportVersion(entry.version, current)
+                : "1.1.99.9";
 
         flashInProgress = true;
         flashJustFinished = false;
@@ -2146,6 +2153,10 @@ public class MainActivity extends AppCompatActivity {
 
         if (success) {
             flashJustFinished = true;
+            if (selectedFirmware != null) {
+                // 设备已写入新固件，先把显示值更新为目标版本，重连后 01 07 会再次校准
+                state.firmwareVersion = selectedFirmware.version;
+            }
             barFlash.setProgress(100);
             tvFlashPercent.setText("100%");
             tvFlashStage.setText("刷写完成 · 耳机正在重启");
