@@ -1,15 +1,17 @@
 package com.myx5spro.control.proto;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.LinkedBlockingDeque;
 import java.util.concurrent.TimeUnit;
 
 /**
  * 固件刷写引擎（SID {@code 0x09} 命令族）。
  *
- * <p>协议逆向自官方 App {@code com.hihonor.magichome} 并经真机全流程验证：
- * 耳机是主动方，按窗口（{@code 09 03}）索要数据，App 只负责搬运。
+ * <p>协议来自官方 App {@code com.hihonor.magichome} 的抓包/反编译与《X5sPro 固件刷机功能开发交接》
+ * 文档（参考实现已在真机跑通），本类按该文档逐帧实现。耳机是主动方，按窗口（{@code 09 03}）
+ * 索要数据，App 只负责搬运。
  *
  * <p>流程：{@code 09 01} 报目标版本协商 → {@code 09 02} 取参数 → {@code 09 09} 报前台
  * → 循环应答 {@code 09 03} 窗口并按 {@code maxPkt-9} 分片发 {@code 09 04}
@@ -39,6 +41,9 @@ public class FirmwareFlasher {
         /** 设备上报的进度；total 为包体长度（不含 742 字节 App 头）。 */
         void onProgress(int percent, long recv, long total);
 
+        /** {@code 09 06} 已通过、设备开始写 Flash：此后禁止取消（中断写入可能损坏固件）。 */
+        void onWriting();
+
         void onLog(String msg);
 
         /** 流程结束（成功 / 失败 / 取消），只会回调一次。 */
@@ -63,12 +68,25 @@ public class FirmwareFlasher {
     private final android.os.Handler main =
             new android.os.Handler(android.os.Looper.getMainLooper());
 
-    private final LinkedBlockingQueue<byte[]> inbox = new LinkedBlockingQueue<>(256);
+    private final java.util.concurrent.LinkedBlockingDeque<byte[]> inbox =
+            new java.util.concurrent.LinkedBlockingDeque<>(256);
     private final SppChannel.FrameSink sink = this::offerFrame;
 
     private volatile boolean cancelled;
     private volatile boolean finished;
+    /** 已收到 09 06 校验通过：设备正在写 Flash，取消会被拒绝。 */
+    private volatile boolean writing;
     private volatile long sentBytes;
+    /** 设备已请求到的最大字节偏移：用于确认「数据确实发完」后才接受 09 06。 */
+    private long coveredBytes;
+    /** 设备主动报的错误码（109005/109019/109003 等），-1 表示无。 */
+    private int failureCode = -1;
+    /** 进度只增不减，避免设备 09 05 与本地估算来回跳。 */
+    private int lastPercent;
+    /** 设备用 bitmap 声明「这些分片已存在」的断点续传模式：此时不能用连续覆盖判断 09 06。 */
+    private boolean resumeMode;
+    /** 收到 09 06 的时刻：用于兜底解除「写入中」界面锁定。 */
+    private long writingStartedAt;
 
     public FirmwareFlasher(SppChannel channel, byte[] firmware, String reportVersion,
                            Callback callback) {
@@ -85,9 +103,9 @@ public class FirmwareFlasher {
         t.start();
     }
 
-    /** 请求取消：发 {@code 09 08} 并结束。 */
+    /** 请求取消：发 {@code 09 08} 并结束。设备已开始写 Flash 后拒绝取消。 */
     public void cancel() {
-        if (finished) {
+        if (finished || writing || cancelled) {
             return;
         }
         cancelled = true;
@@ -95,13 +113,23 @@ public class FirmwareFlasher {
         channel.sendRaw(frame(CMD_OTA, SUB_FOREGROUND, 0x01, 0x01, 0x00));
     }
 
+    /** 设备是否已进入写 Flash 阶段（此时取消可能损坏固件）。 */
+    public boolean isWriting() {
+        return writing;
+    }
+
     // ------------------------------------------------------------ 主流程
 
     private void run() {
         channel.addFrameSink(sink);
+        channel.setOtaExclusive(true);
         try {
             if (!channel.isConnected()) {
                 finish(false, false, "耳机未连接");
+                return;
+            }
+            if (cancelled) {
+                finish(false, true, "已取消");
                 return;
             }
             // 复用官方会话建立帧，避免设备把 09 01 当成越权请求
@@ -127,6 +155,10 @@ public class FirmwareFlasher {
                 finish(false, true, "已取消");
                 return;
             }
+            if (params == null) {
+                finish(false, false, describeCode(failureCode));
+                return;
+            }
             int waitWindowSec = params[0] > 0 ? params[0] : 150;
             int waitVerifySec = params[1] > 0 ? params[1] : 60;
             int maxPacket = params[2] > 0 ? params[2] : 980;
@@ -143,6 +175,7 @@ public class FirmwareFlasher {
             finish(false, false, "刷写异常：" + e.getMessage());
         } finally {
             channel.removeFrameSink(sink);
+            channel.setOtaExclusive(false);
         }
     }
 
@@ -153,9 +186,13 @@ public class FirmwareFlasher {
         long verifyAt = 0;
         long lastFrameAt = System.currentTimeMillis();
         long lastSentAt = System.currentTimeMillis();
-        int percent = 0;
 
         while (!cancelled) {
+            if (writing && System.currentTimeMillis() - writingStartedAt > 4 * 60 * 1000L) {
+                // 兜底：设备迟迟不重启也别把界面永久锁死（写入结果仍需重连核对）
+                finish(true, false, "设备仍在写入（已超过 4 分钟），请重启后连接核对版本");
+                return;
+            }
             if (!channel.isConnected()) {
                 if (verified) {
                     // 校验通过后设备自行写 Flash 并重启，断链属正常收尾
@@ -173,10 +210,10 @@ public class FirmwareFlasher {
                         // 校验通过后设备静默写入 Flash 并重启，视为成功
                         main.post(() -> callback.onProgress(100,
                                 firmware.length, firmware.length));
-                        finish(true, false, "刷写完成");
+                        finish(true, false, "校验通过，设备正在写入");
                         return;
                     }
-                } else if (sentBytes >= firmware.length
+                } else if (coveredBytes >= firmware.length
                         && now - lastSentAt > waitVerifySec * 1000L) {
                     finish(false, false, "数据已发完，但耳机在 " + waitVerifySec
                             + " 秒内未回校验结果（可能已断开）");
@@ -187,6 +224,9 @@ public class FirmwareFlasher {
                 }
                 continue;
             }
+            if (p.length < 2) {
+                continue;
+            }
 
             lastFrameAt = System.currentTimeMillis();
             switch (p[1] & 0xFF) {
@@ -194,11 +234,7 @@ public class FirmwareFlasher {
                     Reply r = sendWindow(p, chunk);
                     lastSentAt = System.currentTimeMillis();
                     if (r.sent > 0 && r.progress >= 0) {
-                        percent = r.progress;
-                        final int pc = percent;
-                        final long recv = r.recv;
-                        final long total = r.total;
-                        main.post(() -> callback.onProgress(pc, recv, total));
+                        reportProgress(r.progress, r.recv, r.total);
                     }
                     break;
                 }
@@ -215,10 +251,7 @@ public class FirmwareFlasher {
                     }
                     if (total > 0 && recv >= 0) {
                         int pc = (int) Math.min(100, recv * 100 / total);
-                        final int fpc = pc;
-                        final long fRecv = recv;
-                        final long fTotal = total;
-                        main.post(() -> callback.onProgress(fpc, fRecv, fTotal));
+                        reportProgress(pc, recv, total);
                     }
                     break;
                 }
@@ -229,12 +262,23 @@ public class FirmwareFlasher {
                     if (!passed) {
                         break;
                     }
+                    // 安全闸：数据没覆盖到包尾就来的「校验通过」不可信，不置成功标志；
+                    // 断点续传（bitmap 非 0）时设备本就有前段数据，不能用连续覆盖判断
+                    if (!resumeMode && coveredBytes < firmware.length - 2048) {
+                        log("忽略提前到达的 09 06（已覆盖 " + coveredBytes + "/"
+                                + firmware.length + "）");
+                        break;
+                    }
                     // 设备会连发 2–3 次，每次都必须回裸 09 06
                     channel.sendRaw(frame(CMD_OTA, SUB_VERIFY));
                     if (!verified) {
                         verified = true;
+                        // 从这里开始设备在写 Flash，09 08 可能导致写入中断，禁止取消
+                        writing = true;
+                        writingStartedAt = System.currentTimeMillis();
                         verifyAt = System.currentTimeMillis();
                         stage("校验通过，耳机正在写入固件…");
+                        main.post(callback::onWriting);
                     } else {
                         verifyAt = System.currentTimeMillis();
                     }
@@ -246,6 +290,11 @@ public class FirmwareFlasher {
                         code = (int) readU32(p, 4);
                     }
                     finish(false, false, "刷写失败：" + describeCode(code));
+                    return;
+                }
+                case SUB_CANCEL: {
+                    // 设备侧取消升级
+                    finish(false, false, "耳机侧已取消升级");
                     return;
                 }
                 case SUB_FOREGROUND: {
@@ -261,6 +310,17 @@ public class FirmwareFlasher {
             }
         }
         finish(false, true, "已取消");
+    }
+
+    /** 进度只增不减：设备 09 05 与本地按已发字节的估算可能交替到达。 */
+    private void reportProgress(int percent, long recv, long total) {
+        int pc = Math.max(0, Math.min(100, percent));
+        if (pc < lastPercent) {
+            pc = lastPercent;
+        }
+        lastPercent = pc;
+        final int fpc = pc;
+        main.post(() -> callback.onProgress(fpc, recv, total));
     }
 
     /** 单个窗口应答结果。 */
@@ -297,9 +357,26 @@ public class FirmwareFlasher {
             return new Reply(0, -1, 0, 0);
         }
         long end = Math.min(off + len, firmware.length);
+        if (off > firmware.length) {
+            log("设备请求了超出固件范围的窗口：" + off + "/" + len + "，已忽略");
+            return new Reply(0, -1, 0, 0);
+        }
+        if (bitmap != null) {
+            for (byte b : bitmap) {
+                if (b != 0) {
+                    resumeMode = true;
+                    break;
+                }
+            }
+        }
         int seq = 0;
         long sent = 0;
         int chunkIndex = 0;
+        // 只把「连续覆盖」计入已覆盖字节：bitmap 跳过的分片说明设备此前已收到，同样算覆盖；
+        // 设备若报来一个越界/空洞窗口，不能让它把 coveredBytes 抬到包尾（否则可能误判 09 06 合法）
+        if (off <= coveredBytes && end > coveredBytes) {
+            coveredBytes = end;
+        }
         for (long pos = off; pos < end; chunkIndex++) {
             int n = (int) Math.min(chunk, end - pos);
             boolean skip = false;
@@ -332,53 +409,91 @@ public class FirmwareFlasher {
     /** 等待 {@code 09 01} 应答，返回错误码（100000 表示准许）。 */
     private int awaitRequestAck(long timeoutMs) throws InterruptedException {
         long deadline = System.currentTimeMillis() + timeoutMs;
-        while (System.currentTimeMillis() < deadline && !cancelled) {
-            long left = Math.max(50, deadline - System.currentTimeMillis());
-            byte[] p = inbox.poll(left, TimeUnit.MILLISECONDS);
-            if (p == null) {
-                break;
+        List<byte[]> deferred = new ArrayList<>();
+        try {
+            while (System.currentTimeMillis() < deadline && !cancelled) {
+                long left = Math.max(50, deadline - System.currentTimeMillis());
+                byte[] p = inbox.poll(left, TimeUnit.MILLISECONDS);
+                if (p == null) {
+                    break;
+                }
+                if (p.length < 2) {
+                    continue;
+                }
+                int sub = p[1] & 0xFF;
+                if (sub == SUB_FAIL) {
+                    return readError(p);
+                }
+                if (sub == SUB_REQUEST && p.length >= 8 && (p[2] & 0xFF) == 0x7F
+                        && (p[3] & 0xFF) == 0x04) {
+                    return (int) readU32(p, 4);
+                }
+                // 不是应答的帧（例如设备抢跑的窗口/进度）先留着，稍后交还传输循环
+                deferred.add(p);
             }
-            int sub = p[1] & 0xFF;
-            if (sub == SUB_FAIL && p.length >= 8) {
-                return (int) readU32(p, 4);
-            }
-            if (sub == SUB_REQUEST && p.length >= 8 && (p[2] & 0xFF) == 0x7F
-                    && (p[3] & 0xFF) == 0x04) {
-                return (int) readU32(p, 4);
-            }
+            return -1;
+        } finally {
+            restore(deferred);
         }
-        return -1;
     }
 
-    /** 等待 {@code 09 02} 参数帧，返回 [窗口超时秒, 校验超时秒, 最大包长]。 */
+    /**
+     * 等待 {@code 09 02} 参数帧。
+     *
+     * @return [窗口超时秒, 校验超时秒, 最大包长]；设备明确报错时返回 null
+     */
     private int[] awaitParams(long timeoutMs) throws InterruptedException {
         int[] result = {150, 60, 980};
         long deadline = System.currentTimeMillis() + timeoutMs;
-        while (System.currentTimeMillis() < deadline && !cancelled) {
-            long left = Math.max(50, deadline - System.currentTimeMillis());
-            byte[] p = inbox.poll(left, TimeUnit.MILLISECONDS);
-            if (p == null) {
-                break;
-            }
-            int sub = p[1] & 0xFF;
-            if (sub == SUB_FAIL && p.length >= 8) {
+        List<byte[]> deferred = new ArrayList<>();
+        try {
+            while (System.currentTimeMillis() < deadline && !cancelled) {
+                long left = Math.max(50, deadline - System.currentTimeMillis());
+                byte[] p = inbox.poll(left, TimeUnit.MILLISECONDS);
+                if (p == null) {
+                    break;
+                }
+                if (p.length < 2) {
+                    continue;
+                }
+                int sub = p[1] & 0xFF;
+                if (sub == SUB_FAIL) {
+                    failureCode = readError(p);
+                    return null;
+                }
+                if (sub != SUB_PARAM) {
+                    deferred.add(p);
+                    continue;
+                }
+                for (MbbProtocol.Tlv t : MbbProtocol.parseTlvs(p, 2)) {
+                    if (t.tag == 1 && t.value.length == 2) {
+                        result[0] = ((t.value[0] & 0xFF) << 8) | (t.value[1] & 0xFF);
+                    } else if (t.tag == 2 && t.value.length == 2) {
+                        result[1] = ((t.value[0] & 0xFF) << 8) | (t.value[1] & 0xFF);
+                    } else if (t.tag == 3 && t.value.length == 2) {
+                        result[2] = ((t.value[0] & 0xFF) << 8) | (t.value[1] & 0xFF);
+                    }
+                }
                 return result;
             }
-            if (sub != SUB_PARAM) {
-                continue;
-            }
-            for (MbbProtocol.Tlv t : MbbProtocol.parseTlvs(p, 2)) {
-                if (t.tag == 1 && t.value.length == 2) {
-                    result[0] = ((t.value[0] & 0xFF) << 8) | (t.value[1] & 0xFF);
-                } else if (t.tag == 2 && t.value.length == 2) {
-                    result[1] = ((t.value[0] & 0xFF) << 8) | (t.value[1] & 0xFF);
-                } else if (t.tag == 3 && t.value.length == 2) {
-                    result[2] = ((t.value[0] & 0xFF) << 8) | (t.value[1] & 0xFF);
-                }
-            }
             return result;
+        } finally {
+            restore(deferred);
         }
-        return result;
+    }
+
+    /** 把等待期间误收到的帧按原顺序放回队头，避免丢掉设备的第一窗口。 */
+    private void restore(List<byte[]> frames) {
+        for (int i = frames.size() - 1; i >= 0; i--) {
+            inbox.offerFirst(frames.get(i));
+        }
+    }
+
+    private static int readError(byte[] p) {
+        if (p.length >= 8 && (p[2] & 0xFF) == 0x7F && (p[3] & 0xFF) == 0x04) {
+            return (int) readU32(p, 4);
+        }
+        return -1;
     }
 
     // ------------------------------------------------------------ 帧构造
@@ -430,11 +545,13 @@ public class FirmwareFlasher {
             case ERR_NOT_IN_CASE:
                 return "耳机不在充电盒内或盒盖未开启，请放回盒内并打开盒盖后重试";
             case ERR_DOWNGRADE:
-                return "目标版本低于耳机当前版本，设备拒绝降级（请先连接读取当前版本）";
+                return "设备判定目标版本低于当前版本（本次上报的版本未被接受），请重新连接读取版本后再试";
             case ERR_BAD_VERSION:
                 return "上报的版本号格式不被设备接受";
             case -1:
                 return "设备未在超时内响应";
+            case -2:
+                return "耳机侧取消了升级";
             default:
                 return "设备返回错误码 " + code;
         }
@@ -464,9 +581,10 @@ public class FirmwareFlasher {
             return;
         }
         finished = true;
-        if (!success) {
-            // 失败/取消时告诉设备 App 已离开前台，便于其清理升级会话；
-            // 成功时不发，避免干扰设备正在进行的 Flash 写入
+        if (!success && !wasCancelled) {
+            // 失败时先取消升级会话再离开前台，避免设备停在半开的升级状态；
+            // 成功时不发，避免干扰设备正在进行的 Flash 写入（取消路径已在 cancel() 里发过）
+            channel.sendRaw(frame(CMD_OTA, SUB_CANCEL));
             channel.sendRaw(frame(CMD_OTA, SUB_FOREGROUND, 0x01, 0x01, 0x00));
         }
         main.post(() -> callback.onFinished(success, wasCancelled, message));

@@ -17,6 +17,7 @@ import android.graphics.drawable.Icon;
 import android.media.AudioManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.PowerManager;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
@@ -177,7 +178,11 @@ public class MainActivity extends AppCompatActivity {
     private boolean flashInProgress;
     /** 刷写刚成功：耳机正在重启，跳过一次自动重连，等用户手动连接。 */
     private boolean flashJustFinished;
+    /** 读取/校验安装包阶段点了取消：哈希完成前不再启动刷写。 */
+    private boolean flashCancelRequested;
     private Runnable flashCountdown;
+    /** 刷写期间持有，防止息屏/后台时 CPU 休眠导致 SPP 读写线程停摆。 */
+    private PowerManager.WakeLock flashWakeLock;
 
     private boolean connecting;
     /** 首次 onResume 跳过（连接由 onCreate 负责），之后回到前台自动重连。 */
@@ -202,6 +207,9 @@ public class MainActivity extends AppCompatActivity {
     private static final String KEY_ICON_STYLE = "app_icon_style";
     private static final String KEY_THEME_MODE = "theme_mode";
     private static final String KEY_SHORTCUTS_ENABLED = "launcher_shortcuts_enabled";
+    /** 刷机提交写入后的重启窗口（毫秒时间戳）：期间禁止主动连接，避免打断设备写 Flash。 */
+    private static final String KEY_FLASH_REBOOT_UNTIL = "flash_reboot_until";
+    private static final long FLASH_REBOOT_WINDOW_MS = 150_000L;
     /** 桌面图标长按快捷菜单：Intent action 与模式 extra（详见 applyShortcutState）。 */
     private static final String ACTION_SET_ANC = "com.myx5spro.control.action.SET_ANC";
     private static final String EXTRA_ANC_MODE = "anc_mode";
@@ -477,6 +485,8 @@ public class MainActivity extends AppCompatActivity {
                 bannerMsg = null;
                 reconnectAttempts = 0;
                 flashJustFinished = false;
+                getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+                        .remove(KEY_FLASH_REBOOT_UNTIL).apply();
                 mainHandler.removeCallbacks(reconnectTask);
                 rememberDevice();
                 state.deviceName = deviceName;
@@ -516,7 +526,7 @@ public class MainActivity extends AppCompatActivity {
                 }
                 if (flashJustFinished) {
                     // 耳机正在重启：跳过一次自动重连，避免抢占设备
-                    bannerMsg = "固件已刷入，等待耳机重启后点「连接」";
+                    bannerMsg = "固件已提交写入，等待耳机重启后点「连接」核对版本";
                     updateUi();
                     renderFlashPage();
                     return;
@@ -636,6 +646,10 @@ public class MainActivity extends AppCompatActivity {
             key = "connecting";
             sub = target != null ? target.getAddress() : "请稍候";
             connectBtnVisibility = View.GONE;
+        } else if (inFlashRebootWindow()) {
+            key = "reboot";
+            sub = "设备正在写 Flash 并重启，请等 1–2 分钟";
+            connectBtnVisibility = View.GONE;
         } else if (bannerMsg != null) {
             key = "msg:" + bannerMsg;
             sub = "点击「连接」重试";
@@ -671,6 +685,13 @@ public class MainActivity extends AppCompatActivity {
                 ivBannerIcon.setImageResource(R.drawable.ic_bluetooth);
                 ivBannerIcon.setColorFilter(ContextCompat.getColor(this, R.color.text_secondary));
                 tvBannerTitle.setText("未连接耳机");
+                tvBannerSub.setText(sub);
+                break;
+            case "reboot":
+                banner.setBackgroundResource(R.drawable.bg_banner_warn);
+                ivBannerIcon.setImageResource(R.drawable.ic_info);
+                ivBannerIcon.setColorFilter(ContextCompat.getColor(this, R.color.warn));
+                tvBannerTitle.setText("耳机重启中");
                 tvBannerSub.setText(sub);
                 break;
             default:
@@ -871,11 +892,27 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void startConnect(BluetoothDevice device) {
+        if (flashInProgress) {
+            // 刷写中禁止新开连接：旧刷写线程会误把新连接当作原会话继续发 09 04
+            Toast.makeText(this, "刷写进行中，请等待完成或先取消", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (inFlashRebootWindow()) {
+            // 09 06 之后设备在写 Flash 并重启（约 90–150s），此时连上去只会打断/失败
+            Toast.makeText(this, "耳机正在写入固件并重启，请等 1–2 分钟后再连接",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
         mainHandler.removeCallbacks(reconnectTask);
         target = device;
         connecting = true;
         bannerMsg = null;
         flashJustFinished = false;
+        // 换了设备/重连后旧版本号不再可信，等 01 07 重新读；避免拿上一台设备的版本做跨代判断
+        state.firmwareVersion = null;
+        state.prodId = null;
+        state.model = null;
+        state.color = null;
         deviceList.setVisibility(View.GONE);
         updateBanner();
         registerBondReceiver(device);
@@ -971,6 +1008,12 @@ public class MainActivity extends AppCompatActivity {
         if (payload.length > 0 && (payload[0] & 0xFF) == 0x09) {
             return;
         }
+        if (flashInProgress) {
+            // 刷写期间设备应只发 09 xx；其余帧一律不处理、不回 ACK，
+            // 避免 2B 04 之类的回执插进 09 04 数据流打断设备时序
+            appendLog("[刷机] 刷写期间忽略非 OTA 帧");
+            return;
+        }
         if (probe != null && payload.length > 1 && (payload[0] & 0xFF) == 0x2B) {
             probe.onFrame(payload, payload[1] & 0xFF);
         }
@@ -1044,6 +1087,11 @@ public class MainActivity extends AppCompatActivity {
             // 刷机期间不插入握手/查询帧，避免打断 09 xx 时序
             return;
         }
+        if (inFlashRebootWindow()) {
+            // 设备正在写 Flash/重启：连上去只会失败或干扰，等窗口结束再让用户手动连接
+            updateBanner();
+            return;
+        }
         if (!channel.isConnected()) {
             BluetoothDevice d = target != null ? target : rememberedDevice();
             if (!connecting && d != null) {
@@ -1059,9 +1107,16 @@ public class MainActivity extends AppCompatActivity {
             byte[][] hs = EarbudCommands.handshakeFrames();
             for (int i = 0; i < hs.length; i++) {
                 final byte[] f = hs[i];
-                h.postDelayed(() -> channel.sendRaw(f), i * 250L);
+                h.postDelayed(() -> {
+                    if (!flashInProgress) {
+                        channel.sendRaw(f);
+                    }
+                }, i * 250L);
             }
             h.postDelayed(() -> {
+                if (flashInProgress) {
+                    return;
+                }
                 channel.sendRaw(EarbudCommands.deviceInfoFrame());
                 channel.sendRaw(EarbudCommands.identityFrame());
                 channel.sendRaw(EarbudCommands.ancQueryFrame());
@@ -1403,6 +1458,11 @@ public class MainActivity extends AppCompatActivity {
         if (intent == null || !ACTION_SET_ANC.equals(intent.getAction())) {
             return;
         }
+        if (flashInProgress) {
+            // 刷写期间任何 2B 命令都可能插进 09 04 数据流，直接忽略
+            appendLog("[刷机] 刷写期间忽略桌面快捷方式请求");
+            return;
+        }
         int mode;
         try {
             mode = Integer.parseInt(intent.getStringExtra(EXTRA_ANC_MODE));
@@ -1658,6 +1718,10 @@ public class MainActivity extends AppCompatActivity {
             appendLog("未连接，无法读取设置");
             return;
         }
+        if (flashInProgress) {
+            // 刷写期间绝不插入 2B 查询帧
+            return;
+        }
         appendLog("== 读取全部设置 ==");
         byte[][] queries = {
                 EarbudCommands.eqQueryFrame(),
@@ -1673,7 +1737,11 @@ public class MainActivity extends AppCompatActivity {
         android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
         for (int i = 0; i < queries.length; i++) {
             final byte[] f = queries[i];
-            h.postDelayed(() -> channel.sendRaw(f), delayMs + i * 350L);
+            h.postDelayed(() -> {
+                if (!flashInProgress) {
+                    channel.sendRaw(f);
+                }
+            }, delayMs + i * 350L);
         }
     }
 
@@ -1693,7 +1761,11 @@ public class MainActivity extends AppCompatActivity {
         mainHandler.postDelayed(pendingAncTimeout, 2500);
         // 与官方一致：写 2B 04 → 回读 2B 2A
         channel.sendRaw(EarbudCommands.setAncFrame(mode));
-        mainHandler.postDelayed(() -> channel.sendRaw(EarbudCommands.ancQueryFrame()), 500);
+        mainHandler.postDelayed(() -> {
+            if (!flashInProgress) {
+                channel.sendRaw(EarbudCommands.ancQueryFrame());
+            }
+        }, 500);
         updateUi();
     }
 
@@ -1945,6 +2017,10 @@ public class MainActivity extends AppCompatActivity {
             hint = "刷写进行中，请勿断开连接或操作耳机";
         } else if (!connected) {
             hint = "请先在主页连接耳机";
+        } else if (!isSupportedModel()) {
+            hint = state.prodId == null || state.prodId.isEmpty()
+                    ? "正在读取机型信息…（仅支持 prodId=USFY 的 X5s Pro）"
+                    : "机型 " + state.prodId + " 不在支持列表（仅 USFY / X5s Pro），已禁用刷机";
         } else if (current == null || current.isEmpty()) {
             hint = selectedFirmware == null
                     ? "未读到当前版本，选择版本后仍可按 1.1.99.9 上报（1.1.x 设备可用）"
@@ -1971,8 +2047,24 @@ public class MainActivity extends AppCompatActivity {
         btnFlashStart.setText(flashInProgress ? "刷写进行中…" : "开始刷入");
     }
 
+    /** 仅支持 X5s Pro（prodId=USFY）；prodId 是身份帧 tag5，连接后即读取。 */
+    private boolean isSupportedModel() {
+        return state.prodId != null && "USFY".equalsIgnoreCase(state.prodId.trim());
+    }
+
+    /** 是否仍在「设备写 Flash / 重启」的保护窗口内。 */
+    private boolean inFlashRebootWindow() {
+        long until = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .getLong(KEY_FLASH_REBOOT_UNTIL, 0L);
+        return until > System.currentTimeMillis();
+    }
+
     private boolean canStartFlash() {
         if (flashInProgress || selectedFirmware == null || !channel.isConnected()) {
+            return false;
+        }
+        if (!isSupportedModel()) {
+            // 只允许 X5s Pro（prodId=USFY）：别的机型/别的 prodId 的包绝对不能灌
             return false;
         }
         String current = state.firmwareVersion;
@@ -1996,10 +2088,15 @@ public class MainActivity extends AppCompatActivity {
         }
         String message = "刷机存在风险，您需要自行承担后果。\n\n"
                 + "耳机必须放在充电盒内，并保持盒盖开启\n"
+                + "请先强制停止「荣耀智慧空间」，避免它抢占蓝牙通道\n"
                 + "充电盒与耳机电量建议高于 50%\n"
                 + "刷写过程中请勿断开蓝牙、勿操作耳机\n"
                 + "完成后耳机会自动重启（约 1–2 分钟）\n\n"
                 + "目标版本：" + entry.version;
+        if (state.batteryCase > 0 && state.batteryCase < 50) {
+            message += "\n\n警告：当前充电盒电量约 " + state.batteryCase
+                    + "%，低于 50%，刷写中途断电可能导致耳机无法开机，建议先充电。";
+        }
         if (state.firmwareVersion == null || state.firmwareVersion.isEmpty()) {
             message += "\n\n注意：未读取到设备当前版本，将按 1.1.99.9 上报；"
                     + "若耳机实际版本更高，设备会拒绝并提示 109019。";
@@ -2050,6 +2147,16 @@ public class MainActivity extends AppCompatActivity {
             Toast.makeText(this, "耳机未连接", Toast.LENGTH_SHORT).show();
             return;
         }
+        if (!isSupportedModel()) {
+            new AlertDialog.Builder(this)
+                    .setTitle("已阻止刷机")
+                    .setMessage("固件包仅适用于荣耀亲选 X5s Pro（prodId=USFY）。\n\n"
+                            + "当前设备 ident：" + (state.prodId == null ? "未读取" : state.prodId)
+                            + "，刷入不匹配的固件可能损坏耳机，因此不提供入口。")
+                    .setPositiveButton("知道了", null)
+                    .show();
+            return;
+        }
         boolean versionKnown = current != null && !current.isEmpty();
         if (versionKnown && FirmwareCatalog.crossMajor(entry.version, current)) {
             new AlertDialog.Builder(this)
@@ -2068,7 +2175,9 @@ public class MainActivity extends AppCompatActivity {
 
         flashInProgress = true;
         flashJustFinished = false;
+        flashCancelRequested = false;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        acquireFlashWakeLock();
         flashProgressBox.setVisibility(View.VISIBLE);
         barFlash.setProgress(0);
         tvFlashPercent.setText("0%");
@@ -2078,6 +2187,7 @@ public class MainActivity extends AppCompatActivity {
         btnFlashStart.setEnabled(false);
         btnFlashStart.setAlpha(0.45f);
         btnFlashCancel.setVisibility(View.VISIBLE);
+        btnFlashCancel.setEnabled(true);
         renderFlashPage();
         appendLog("准备刷写 " + entry.version + "（上报版本 " + report + "）");
 
@@ -2090,6 +2200,10 @@ public class MainActivity extends AppCompatActivity {
                             "内置固件包校验失败（SHA-256 不匹配），已中止"));
                     return;
                 }
+                if (flashCancelRequested) {
+                    mainHandler.post(() -> abortFlash("已取消"));
+                    return;
+                }
                 mainHandler.post(() -> beginTransfer(data, report));
             } catch (Exception e) {
                 mainHandler.post(() -> abortFlash("读取固件包失败：" + e.getMessage()));
@@ -2098,6 +2212,13 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void beginTransfer(byte[] data, String report) {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        if (flashCancelRequested) {
+            abortFlash("已取消");
+            return;
+        }
         if (!channel.isConnected()) {
             abortFlash("连接已断开，未开始刷写");
             return;
@@ -2125,6 +2246,17 @@ public class MainActivity extends AppCompatActivity {
             }
 
             @Override
+            public void onWriting() {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                // 校验通过后设备已在写 Flash：隐藏取消入口，防止误触 09 08 中断写入
+                btnFlashCancel.setVisibility(View.GONE);
+                tvFlashStage.setText("校验通过，耳机正在写入固件…");
+                appendLog("[刷机] 校验通过，已进入不可取消的写入阶段");
+            }
+
+            @Override
             public void onLog(String msg) {
                 if (isFinishing() || isDestroyed()) {
                     return;
@@ -2146,6 +2278,7 @@ public class MainActivity extends AppCompatActivity {
     private void onFlashFinished(boolean success, boolean cancelled, String message) {
         flashInProgress = false;
         flasher = null;
+        releaseFlashWakeLock();
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         btnFlashStart.setAlpha(1f);
         btnFlashStart.setText("开始刷入");
@@ -2153,21 +2286,26 @@ public class MainActivity extends AppCompatActivity {
 
         if (success) {
             flashJustFinished = true;
-            if (selectedFirmware != null) {
-                // 设备已写入新固件，先把显示值更新为目标版本，重连后 01 07 会再次校准
-                state.firmwareVersion = selectedFirmware.version;
-            }
+            // 09 06 后设备要写 Flash 并重启约 90–150s，期间（含杀进程重开）禁止主动连接
+            getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+                    .putLong(KEY_FLASH_REBOOT_UNTIL,
+                            System.currentTimeMillis() + FLASH_REBOOT_WINDOW_MS)
+                    .apply();
+            // 09 06 只代表「包体校验通过、设备开始写 Flash」，写入结果要等重启后 01 07 才能确认；
+            // 这里不预填目标版本，避免把「已提交」当成「已生效」
+            state.firmwareVersion = null;
             barFlash.setProgress(100);
             tvFlashPercent.setText("100%");
-            tvFlashStage.setText("刷写完成 · 耳机正在重启");
-            tvFlashDetail.setText("请等待约 1–2 分钟，再回主页点「连接」");
-            appendLog("[刷机] 刷写完成，等待耳机重启");
+            tvFlashStage.setText("校验通过 · 耳机正在写入并重启");
+            tvFlashDetail.setText("请等待约 1–2 分钟，再回主页点「连接」核对版本");
+            appendLog("[刷机] 校验通过，等待耳机重启");
             channel.disconnect();
             new AlertDialog.Builder(this)
-                    .setTitle("刷写完成")
-                    .setMessage("固件已写入耳机，耳机将自动重启。\n\n"
+                    .setTitle("写入已开始")
+                    .setMessage("固件已通过耳机校验，设备正在写入并会自动重启。\n\n"
                             + "请等待约 1–2 分钟，回到主页点「连接」，"
-                            + "并在设置页确认固件版本已变更。")
+                            + "并在设置页确认固件版本是否已变更——"
+                            + "只有重启后读到新版本，才算真正刷入成功。")
                     .setPositiveButton("知道了", null)
                     .show();
         } else if (cancelled) {
@@ -2189,8 +2327,13 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void abortFlash(String message) {
+        if (isFinishing() || isDestroyed()) {
+            releaseFlashWakeLock();
+            return;
+        }
         flashInProgress = false;
         flasher = null;
+        releaseFlashWakeLock();
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         btnFlashStart.setText("开始刷入");
         btnFlashCancel.setVisibility(View.GONE);
@@ -2200,8 +2343,40 @@ public class MainActivity extends AppCompatActivity {
         renderFlashPage();
     }
 
+    /** 刷写期间持有 PARTIAL_WAKE_LOCK：息屏或切后台时保持 CPU 运行，避免 SPP 线程被冻结。 */
+    private void acquireFlashWakeLock() {
+        try {
+            if (flashWakeLock == null) {
+                PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                if (pm != null) {
+                    flashWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,
+                            "MyX5sPro:firmware-flash");
+                    flashWakeLock.setReferenceCounted(false);
+                }
+            }
+            if (flashWakeLock != null && !flashWakeLock.isHeld()) {
+                flashWakeLock.acquire(15 * 60 * 1000L);
+            }
+        } catch (Exception ignored) {
+            // 个别 ROM 限制后台唤醒锁：失败不阻断刷写，仍有 KEEP_SCREEN_ON 兜底
+        }
+    }
+
+    private void releaseFlashWakeLock() {
+        try {
+            if (flashWakeLock != null && flashWakeLock.isHeld()) {
+                flashWakeLock.release();
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     private void confirmCancelFlash() {
         if (!flashInProgress) {
+            return;
+        }
+        if (flasher != null && flasher.isWriting()) {
+            Toast.makeText(this, "耳机正在写入固件，此时不能取消", Toast.LENGTH_LONG).show();
             return;
         }
         new AlertDialog.Builder(this)
@@ -2211,6 +2386,11 @@ public class MainActivity extends AppCompatActivity {
                 .setPositiveButton("取消刷写", (d, w) -> {
                     if (flasher != null) {
                         flasher.cancel();
+                    } else {
+                        // 还在读取/校验安装包：标记取消，哈希完成后不再启动刷写
+                        flashCancelRequested = true;
+                        tvFlashStage.setText("正在取消…");
+                        btnFlashCancel.setEnabled(false);
                     }
                 })
                 .show();
@@ -2504,7 +2684,8 @@ public class MainActivity extends AppCompatActivity {
         if (flasher != null && flashInProgress) {
             flasher.cancel();
         }
-        channel.disconnect();
+        releaseFlashWakeLock();
+        channel.disconnectQuiet();
         unregisterBondReceiver();
         unregisterAclReceiver();
     }

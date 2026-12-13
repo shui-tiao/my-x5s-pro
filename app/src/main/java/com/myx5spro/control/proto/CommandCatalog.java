@@ -70,11 +70,8 @@ public final class CommandCatalog {
                     st.prodId = s;
                     break;
                 default:
-                    // 兜底：某些固件把版本塞在别的 tag，只认四段数字，避免把 1.0.0 当固件版本
-                    if (isFirmwareVersion(s)) {
-                        st.firmwareVersion = s;
-                        diag.append(" 固件=").append(s);
-                    }
+                    // 不在这里兜底猜固件版本：身份帧里的 4 段字符串未必是 OTA 版本
+                    // （tag6 是软件基版本），唯一权威来源是 01 07 的 tag7（见 parseVersionInfo）
                     break;
             }
         }

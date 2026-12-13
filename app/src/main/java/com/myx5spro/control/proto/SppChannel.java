@@ -114,6 +114,12 @@ public class SppChannel {
     private OutputStream output;
     private volatile boolean running;
     private Listener listener;
+    /** 刷写独占：为 true 时只放行 SID 09 与 01 3E（devType），其余帧一律丢弃。 */
+    private volatile boolean otaExclusive;
+
+    public void setOtaExclusive(boolean exclusive) {
+        this.otaExclusive = exclusive;
+    }
 
     public void setListener(Listener l) {
         this.listener = l;
@@ -303,8 +309,22 @@ public class SppChannel {
 
     private void sendRawInternal(byte[] frame, boolean logIt) {
         if (!isConnected()) {
-            log("未连接，丢弃发送: " + MbbProtocol.hex(frame));
+            // 刷写分片用 quiet 发送，断链时不逐帧刷日志（上千帧会拖垮主线程）
+            if (logIt) {
+                log("未连接，丢弃发送: " + MbbProtocol.hex(frame));
+            }
             return;
+        }
+        if (otaExclusive && frame.length > 5) {
+            int sid = frame[4] & 0xFF;
+            boolean devType = sid == 0x01 && (frame[5] & 0xFF) == 0x3E;
+            if (sid != 0x09 && !devType) {
+                // 刷写期间任何 2B/01 查询帧都可能插进 09 04 数据流，统一在这里兜底丢弃
+                if (logIt) {
+                    log("刷写期间丢弃非 OTA 帧: " + MbbProtocol.hex(frame));
+                }
+                return;
+            }
         }
         // 注意：readLoop 长期占用 executor 的唯一线程，写入必须走独立线程
         sendExecutor.execute(() -> {
@@ -312,7 +332,9 @@ public class SppChannel {
                 try {
                     OutputStream out = output;
                     if (out == null) {
-                        log("输出流已关闭，丢弃发送: " + MbbProtocol.hex(frame));
+                        if (logIt) {
+                            log("输出流已关闭，丢弃发送: " + MbbProtocol.hex(frame));
+                        }
                         return;
                     }
                     out.write(frame);
@@ -321,20 +343,42 @@ public class SppChannel {
                         log(">> " + MbbProtocol.hex(frame));
                     }
                 } catch (IOException e) {
-                    log("发送失败: " + e.getMessage());
+                    if (logIt) {
+                        log("发送失败: " + e.getMessage());
+                    }
                 }
             }
         });
     }
 
     public void disconnect() {
+        disconnect(true);
+    }
+
+    /** 静默断开：不回调 onDisconnected（Activity 销毁时用，避免往已销毁的界面回消息）。 */
+    public void disconnectQuiet() {
+        disconnect(false);
+    }
+
+    private void disconnect(boolean notify) {
         // 递增代数：让仍在运行的读循环与连接尝试的回调全部作废
-        generation.incrementAndGet();
+        final int gen = generation.incrementAndGet();
         disconnectInternal();
+        if (notify) {
+            main.post(() -> {
+                // 期间若已发起新连接，这条过期的断开通知必须丢弃
+                if (gen == generation.get() && listener != null) {
+                    listener.onDisconnected("连接已断开");
+                }
+            });
+        }
     }
 
     private void disconnectInternal() {
         running = false;
+        otaExclusive = false;
+        // 旧连接的旁路订阅随连接一起作废，避免重连后 OTA 帧被上一轮的刷写引擎截走
+        frameSinks.clear();
         closeQuietly();
     }
 
