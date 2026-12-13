@@ -70,6 +70,29 @@ public class SppChannel {
         void onLog(String msg);
     }
 
+    /**
+     * 帧旁路：在读取线程上同步回调，供固件刷写这类需要严格时序的流程使用。
+     *
+     * <p>与 {@link Listener#onFrame} 不同，旁路回调<b>不在主线程</b>，避免大包传输时
+     * 主线程消息队列堆积拖慢应答；实现方必须立即返回，不得做耗时操作。
+     */
+    public interface FrameSink {
+        void onFrame(byte[] payload);
+    }
+
+    private final List<FrameSink> frameSinks =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    public void addFrameSink(FrameSink sink) {
+        if (sink != null && !frameSinks.contains(sink)) {
+            frameSinks.add(sink);
+        }
+    }
+
+    public void removeFrameSink(FrameSink sink) {
+        frameSinks.remove(sink);
+    }
+
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     /** 独立的写线程：readLoop 长期占用唯一的读线程，写入不能共用。 */
     private final ExecutorService sendExecutor = Executors.newSingleThreadExecutor();
@@ -208,12 +231,27 @@ public class SppChannel {
                 }
                 byte[] chunk = new byte[n];
                 System.arraycopy(buf, 0, chunk, 0, n);
-                log("<< " + MbbProtocol.hex(chunk));
                 List<byte[]> frames = MbbProtocol.splitFrames(chunk, pending);
                 for (byte[] frame : frames) {
                     byte[] payload = MbbProtocol.unwrap(frame);
                     if (payload == null) {
                         log("CRC 校验失败: " + MbbProtocol.hex(frame));
+                        continue;
+                    }
+                    // 刷机帧（SID 0x09）在挂有旁路时由旁路独占：
+                    // 一个固件包要收 400+ 窗口/进度帧，若逐帧上主线程重绘日志会拖垮 UI
+                    boolean ota = payload.length > 0 && (payload[0] & 0xFF) == 0x09;
+                    boolean intercepted = ota && !frameSinks.isEmpty();
+                    if (!intercepted) {
+                        log("<< " + MbbProtocol.hex(frame));
+                    }
+                    // 旁路先派发（读取线程，零延迟）：刷机状态机依赖它按窗口节奏应答
+                    if (!frameSinks.isEmpty()) {
+                        for (FrameSink sink : frameSinks) {
+                            sink.onFrame(payload);
+                        }
+                    }
+                    if (intercepted) {
                         continue;
                     }
                     if (listener != null) {
@@ -252,6 +290,18 @@ public class SppChannel {
     }
 
     public void sendRaw(byte[] frame) {
+        sendRawInternal(frame, true);
+    }
+
+    /**
+     * 静默发送：不写日志。固件刷写每个分片 ~980 字节，若逐帧记录十六进制会让
+     * 主线程日志视图疯狂重绘（上千次 setText），这里跳过日志。
+     */
+    public void sendRawQuiet(byte[] frame) {
+        sendRawInternal(frame, false);
+    }
+
+    private void sendRawInternal(byte[] frame, boolean logIt) {
         if (!isConnected()) {
             log("未连接，丢弃发送: " + MbbProtocol.hex(frame));
             return;
@@ -267,7 +317,9 @@ public class SppChannel {
                     }
                     out.write(frame);
                     out.flush();
-                    log(">> " + MbbProtocol.hex(frame));
+                    if (logIt) {
+                        log(">> " + MbbProtocol.hex(frame));
+                    }
                 } catch (IOException e) {
                     log("发送失败: " + e.getMessage());
                 }

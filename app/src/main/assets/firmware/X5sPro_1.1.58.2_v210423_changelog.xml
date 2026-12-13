@@ -1,0 +1,26 @@
+<?xml version='1.0' encoding='utf-8'?>
+<root>
+<component name="TCPU" version="1.1.58.2" />
+<default-language name="en-us">1033</default-language>
+<language name="zh-cn">
+<features>
+<feature>亲爱的用户，本次更新针对OTA调试，选择性进行更新。</feature>
+<feature>【调试】</feature>
+<feature>OTA调试</feature>
+<feature>【注意事项】</feature>
+<feature>1. 升级前需确保耳机电量>=20%。</feature>
+<feature>2. 升级时需耳机保持连接状态，升级过程请勿操作耳机。</feature>
+</features>
+</language>
+
+<language name="en-us">
+<features>
+<feature>Dear users,this update is optional for OTA debugging.</feature>
+<feature>DEBUG</feature>
+<feature>OTA DEBUG</feature>
+<feature>Note:</feature>
+<feature>1. Please ensure that the battery level of the earphone is higher than 20% before updating.</feature>
+<feature>2. During updating, the earphone should be connected, and don’t operate them.</feature>
+</features>
+</language>
+</root>

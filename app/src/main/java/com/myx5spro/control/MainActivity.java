@@ -19,6 +19,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.Button;
 import android.widget.EditText;
@@ -40,11 +41,18 @@ import com.myx5spro.control.proto.CommandCatalog;
 import com.myx5spro.control.proto.CommandProbe;
 import com.myx5spro.control.proto.EarbudCommands;
 import com.myx5spro.control.proto.EarbudState;
+import com.myx5spro.control.proto.FirmwareCatalog;
+import com.myx5spro.control.proto.FirmwareFlasher;
 import com.myx5spro.control.proto.MbbProtocol;
 import com.myx5spro.control.proto.SppChannel;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.IntConsumer;
 
@@ -67,6 +75,7 @@ public class MainActivity extends AppCompatActivity {
     private static final int PAGE_MAIN = 0;
     private static final int PAGE_SETTINGS = 1;
     private static final int PAGE_DEV = 2;
+    private static final int PAGE_FLASH = 3;
     private int currentPage = PAGE_MAIN;
 
     private final EarbudState state = new EarbudState();
@@ -76,6 +85,7 @@ public class MainActivity extends AppCompatActivity {
     private View pageMain;
     private View pageSettings;
     private View pageDev;
+    private View pageFlash;
     private TextView tvPageTitle;
     private ImageView btnBack;
 
@@ -144,6 +154,30 @@ public class MainActivity extends AppCompatActivity {
     private int pendingAnc = -1;
     private ScrollView logScroll;
     private LinearLayout deviceList;
+
+    // ---- 固件刷机 ----
+    private LinearLayout flashVersionList;
+    private TextView tvFlashDevice;
+    private TextView tvFlashCurrent;
+    private TextView tvFlashTarget;
+    private TextView tvFlashHint;
+    private View flashProgressBox;
+    private ProgressBar barFlash;
+    private TextView tvFlashStage;
+    private TextView tvFlashPercent;
+    private TextView tvFlashDetail;
+    private TextView btnFlashStart;
+    private TextView btnFlashCancel;
+    private final List<FirmwareCatalog.Entry> firmwareEntries = FirmwareCatalog.all();
+    private final Map<String, View> firmwareRows = new HashMap<>();
+    private final Map<String, TextView> firmwareBadges = new HashMap<>();
+    private FirmwareCatalog.Entry selectedFirmware;
+    private FirmwareFlasher flasher;
+    /** 刷写进行中：锁定页面切换、抑制握手与自动重连。 */
+    private boolean flashInProgress;
+    /** 刷写刚成功：耳机正在重启，跳过一次自动重连，等用户手动连接。 */
+    private boolean flashJustFinished;
+    private Runnable flashCountdown;
 
     private boolean connecting;
     /** 首次 onResume 跳过（连接由 onCreate 负责），之后回到前台自动重连。 */
@@ -349,6 +383,25 @@ public class MainActivity extends AppCompatActivity {
         logScroll = findViewById(R.id.log_scroll);
         deviceList = findViewById(R.id.device_list);
 
+        // ---- 固件刷机（开发者选项 → 独立页面）----
+        pageFlash = findViewById(R.id.page_flash);
+        flashVersionList = findViewById(R.id.flash_version_list);
+        tvFlashDevice = findViewById(R.id.tv_flash_device);
+        tvFlashCurrent = findViewById(R.id.tv_flash_current);
+        tvFlashTarget = findViewById(R.id.tv_flash_target);
+        tvFlashHint = findViewById(R.id.tv_flash_hint);
+        flashProgressBox = findViewById(R.id.flash_progress_box);
+        barFlash = findViewById(R.id.bar_flash);
+        tvFlashStage = findViewById(R.id.tv_flash_stage);
+        tvFlashPercent = findViewById(R.id.tv_flash_percent);
+        tvFlashDetail = findViewById(R.id.tv_flash_detail);
+        btnFlashStart = findViewById(R.id.btn_flash_start);
+        btnFlashCancel = findViewById(R.id.btn_flash_cancel);
+        findViewById(R.id.row_flash_entry).setOnClickListener(v -> showPage(PAGE_FLASH));
+        btnFlashStart.setOnClickListener(v -> showFlashWarning());
+        btnFlashCancel.setOnClickListener(v -> confirmCancelFlash());
+        buildFirmwareList();
+
         // ---- 设置页：重连后自动恢复播放（默认关闭）----
         autoResumePlayback = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                 .getBoolean(KEY_AUTO_RESUME, false);
@@ -423,6 +476,7 @@ public class MainActivity extends AppCompatActivity {
                 connecting = false;
                 bannerMsg = null;
                 reconnectAttempts = 0;
+                flashJustFinished = false;
                 mainHandler.removeCallbacks(reconnectTask);
                 rememberDevice();
                 state.deviceName = deviceName;
@@ -453,6 +507,20 @@ public class MainActivity extends AppCompatActivity {
                 // 断开后旧状态已失效，清空以免界面停留在「已开启/已关闭」的假象
                 clearConnectedState();
                 ancHintMsg = null;
+                if (flashInProgress) {
+                    // 刷写中掉线：不自动重连，交给刷写引擎报失败，避免握手帧干扰
+                    bannerMsg = "刷写中连接断开（" + reason + "）";
+                    updateUi();
+                    renderFlashPage();
+                    return;
+                }
+                if (flashJustFinished) {
+                    // 耳机正在重启：跳过一次自动重连，避免抢占设备
+                    bannerMsg = "固件已刷入，等待耳机重启后点「连接」";
+                    updateUi();
+                    renderFlashPage();
+                    return;
+                }
                 // 切换 LDAC 会让耳机重启蓝牙栈、SPP 掉线，自动重连直到耳机恢复
                 scheduleAutoReconnect(reason);
             }
@@ -487,17 +555,34 @@ public class MainActivity extends AppCompatActivity {
     // ------------------------------------------------------------ 页面切换
 
     private void showPage(int page) {
+        if (flashInProgress && page != PAGE_FLASH) {
+            Toast.makeText(this, "刷写进行中，请等待完成或先取消", Toast.LENGTH_SHORT).show();
+            return;
+        }
         currentPage = page;
         pageMain.setVisibility(page == PAGE_MAIN ? View.VISIBLE : View.GONE);
         pageSettings.setVisibility(page == PAGE_SETTINGS ? View.VISIBLE : View.GONE);
         pageDev.setVisibility(page == PAGE_DEV ? View.VISIBLE : View.GONE);
+        pageFlash.setVisibility(page == PAGE_FLASH ? View.VISIBLE : View.GONE);
         btnBack.setVisibility(page == PAGE_MAIN ? View.GONE : View.VISIBLE);
         tvPageTitle.setText(page == PAGE_SETTINGS ? "设置与关于"
-                : page == PAGE_DEV ? "开发者选项" : "我的X5s Pro");
+                : page == PAGE_DEV ? "开发者选项"
+                : page == PAGE_FLASH ? "固件刷机" : "我的X5s Pro");
+        if (page == PAGE_FLASH) {
+            renderFlashPage();
+            if (channel.isConnected()) {
+                // 进页面时补读一次身份帧，确保「当前固件」是最新的
+                channel.sendRaw(EarbudCommands.identityFrame());
+            }
+        }
     }
 
     @Override
     public void onBackPressed() {
+        if (flashInProgress) {
+            Toast.makeText(this, "刷写进行中，请等待完成或先取消", Toast.LENGTH_SHORT).show();
+            return;
+        }
         if (currentPage != PAGE_MAIN) {
             showPage(PAGE_MAIN);
         } else {
@@ -789,6 +874,7 @@ public class MainActivity extends AppCompatActivity {
         target = device;
         connecting = true;
         bannerMsg = null;
+        flashJustFinished = false;
         deviceList.setVisibility(View.GONE);
         updateBanner();
         registerBondReceiver(device);
@@ -879,6 +965,11 @@ public class MainActivity extends AppCompatActivity {
     // ------------------------------------------------------------ 通信
 
     private void handleFrame(byte[] payload) {
+        // 刷机命令族（09 xx）由 FirmwareFlasher 的旁路独占处理：
+        // 一个包要收 400+ 个窗口/进度帧，逐帧走整页重绘会明显拖慢应答节奏
+        if (payload.length > 0 && (payload[0] & 0xFF) == 0x09) {
+            return;
+        }
         if (probe != null && payload.length > 1 && (payload[0] & 0xFF) == 0x2B) {
             probe.onFrame(payload, payload[1] & 0xFF);
         }
@@ -947,6 +1038,10 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void refresh() {
+        if (flashInProgress) {
+            // 刷机期间不插入握手/查询帧，避免打断 09 xx 时序
+            return;
+        }
         if (!channel.isConnected()) {
             BluetoothDevice d = target != null ? target : rememberedDevice();
             if (!connecting && d != null) {
@@ -966,6 +1061,7 @@ public class MainActivity extends AppCompatActivity {
             }
             h.postDelayed(() -> {
                 channel.sendRaw(EarbudCommands.deviceInfoFrame());
+                channel.sendRaw(EarbudCommands.identityFrame());
                 channel.sendRaw(EarbudCommands.ancQueryFrame());
                 channel.sendRaw(EarbudCommands.holdCycleQueryFrame());
                 readAllSettings(0);
@@ -974,6 +1070,7 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         channel.sendRaw(EarbudCommands.deviceInfoFrame());
+        channel.sendRaw(EarbudCommands.identityFrame());
         channel.sendRaw(EarbudCommands.ancQueryFrame());
         channel.sendRaw(EarbudCommands.holdCycleQueryFrame());
         readAllSettings(0);
@@ -1728,6 +1825,418 @@ public class MainActivity extends AppCompatActivity {
                 this::setHoldCycle);
     }
 
+    // ------------------------------------------------------------ 固件刷机
+
+    /** 构建版本列表：一行一个固件，点击选中并展开官方更新日志。 */
+    private void buildFirmwareList() {
+        flashVersionList.removeAllViews();
+        firmwareRows.clear();
+        firmwareBadges.clear();
+        android.view.LayoutInflater inflater = android.view.LayoutInflater.from(this);
+        for (FirmwareCatalog.Entry entry : firmwareEntries) {
+            View item = inflater.inflate(R.layout.item_firmware_version, flashVersionList, false);
+            TextView tvVersion = item.findViewById(R.id.tv_item_version);
+            TextView tvMeta = item.findViewById(R.id.tv_item_meta);
+            TextView badge = item.findViewById(R.id.tv_item_badge);
+            TextView tvLog = item.findViewById(R.id.tv_item_changelog);
+            tvVersion.setText("版本 " + entry.version);
+            tvMeta.setText("构建 " + entry.buildDate + " · " + entry.sizeText());
+            List<String> lines = FirmwareCatalog.changelog(this, entry);
+            StringBuilder sb = new StringBuilder();
+            for (String line : lines) {
+                if (sb.length() > 0) {
+                    sb.append('\n');
+                }
+                sb.append("• ").append(line);
+            }
+            tvLog.setText(sb.length() == 0 ? "该版本未提供更新日志" : sb.toString());
+            item.setOnClickListener(v -> selectFirmware(entry));
+            firmwareRows.put(entry.version, item);
+            firmwareBadges.put(entry.version, badge);
+            flashVersionList.addView(item);
+        }
+        renderFlashPage();
+    }
+
+    /** 选中版本：只展开当前选中项的更新日志；再次点击同一项可收起。 */
+    private void selectFirmware(FirmwareCatalog.Entry entry) {
+        if (flashInProgress) {
+            return;
+        }
+        boolean same = selectedFirmware != null && selectedFirmware.version.equals(entry.version);
+        selectedFirmware = entry;
+        for (Map.Entry<String, View> e : firmwareRows.entrySet()) {
+            View row = e.getValue();
+            boolean selected = e.getKey().equals(entry.version);
+            row.setSelected(selected);
+            TextView expand = row.findViewById(R.id.tv_item_expand);
+            View box = row.findViewById(R.id.item_changelog_box);
+            boolean open = selected && (!same || box.getVisibility() != View.VISIBLE);
+            box.setVisibility(open ? View.VISIBLE : View.GONE);
+            expand.setText(open ? "收起官方更新日志 ▴" : "查看官方更新日志 ▾");
+        }
+        renderFlashPage();
+    }
+
+    /** 渲染刷机页：设备信息、各版本状态徽标、目标版本与按钮可用性。 */
+    private void renderFlashPage() {
+        if (pageFlash == null) {
+            return;
+        }
+        boolean connected = channel.isConnected();
+        String current = state.firmwareVersion;
+
+        if (connected) {
+            tvFlashDevice.setText(state.deviceName != null && state.deviceName.length() > 0
+                    ? state.deviceName : "耳机已连接");
+        } else {
+            tvFlashDevice.setText("未连接");
+        }
+        StringBuilder cur = new StringBuilder();
+        if (current == null || current.isEmpty()) {
+            cur.append("当前固件未读取");
+            cur.append(connected ? " · 正在读取…" : " · 请先连接耳机");
+        } else {
+            cur.append(connected ? "当前固件 " : "上次读取 ");
+            cur.append(current);
+        }
+        if (state.model != null && state.model.length() > 0) {
+            cur.append(" · ").append(state.model);
+        }
+        tvFlashCurrent.setText(cur.toString());
+
+        for (FirmwareCatalog.Entry entry : firmwareEntries) {
+            TextView badge = firmwareBadges.get(entry.version);
+            if (badge == null) {
+                continue;
+            }
+            String text;
+            boolean isCurrent = false;
+            if (current == null || current.isEmpty()) {
+                text = "待读取";
+            } else {
+                int cmp = FirmwareCatalog.compareVersion(entry.version, current);
+                if (cmp == 0) {
+                    text = "当前版本";
+                    isCurrent = true;
+                } else if (cmp > 0) {
+                    text = "可升级";
+                } else {
+                    text = "降级";
+                }
+            }
+            badge.setText(text);
+            badge.setTextColor(ContextCompat.getColor(this,
+                    isCurrent ? R.color.accent_text : R.color.text_secondary));
+            badge.setBackgroundResource(isCurrent
+                    ? R.drawable.bg_flash_badge_accent : R.drawable.bg_flash_badge);
+        }
+
+        boolean crossMajor = false;
+        if (selectedFirmware == null) {
+            tvFlashTarget.setText("尚未选择版本");
+        } else {
+            tvFlashTarget.setText("目标版本 " + selectedFirmware.version);
+            crossMajor = current != null && !current.isEmpty()
+                    && FirmwareCatalog.crossMajor(selectedFirmware.version, current);
+        }
+
+        String hint;
+        if (flashInProgress) {
+            hint = "刷写进行中，请勿断开连接或操作耳机";
+        } else if (!connected) {
+            hint = "请先在主页连接耳机（刷机需要设备当前版本）";
+        } else if (current == null || current.isEmpty()) {
+            hint = "正在读取当前固件版本，请稍候";
+        } else if (selectedFirmware == null) {
+            hint = "请在上方选择要刷入的版本";
+        } else if (crossMajor) {
+            hint = "与设备当前固件跨大版本，官方未验证，已禁用";
+        } else {
+            int cmp = FirmwareCatalog.compareVersion(selectedFirmware.version, current);
+            if (cmp == 0) {
+                hint = "与当前版本相同，将重刷同一版本";
+            } else if (cmp > 0) {
+                hint = "升级刷入 · 预计 30–60 秒";
+            } else {
+                hint = "降级刷入 · 将按设备规则上报更高版本号以通过校验";
+            }
+        }
+        tvFlashHint.setText(hint);
+
+        boolean canStart = !flashInProgress && canStartFlash();
+        btnFlashStart.setEnabled(canStart);
+        btnFlashStart.setAlpha(canStart ? 1f : 0.45f);
+        btnFlashStart.setText(flashInProgress ? "刷写进行中…" : "开始刷入");
+    }
+
+    private boolean canStartFlash() {
+        if (flashInProgress || selectedFirmware == null || !channel.isConnected()) {
+            return false;
+        }
+        String current = state.firmwareVersion;
+        if (current == null || current.isEmpty()) {
+            return false;
+        }
+        return !FirmwareCatalog.crossMajor(selectedFirmware.version, current);
+    }
+
+    /** 风险警告框：5 秒倒计时结束前「确定」不可点击。 */
+    private void showFlashWarning() {
+        final FirmwareCatalog.Entry entry = selectedFirmware;
+        if (entry == null || flashInProgress) {
+            return;
+        }
+        if (!canStartFlash()) {
+            renderFlashPage();
+            Toast.makeText(this, tvFlashHint.getText(), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String message = "刷机存在风险，您需要自行承担后果。\n\n"
+                + "• 耳机必须放在充电盒内，并保持盒盖开启\n"
+                + "• 充电盒与耳机电量建议高于 50%\n"
+                + "• 刷写过程中请勿断开蓝牙、勿操作耳机\n"
+                + "• 完成后耳机会自动重启（约 1–2 分钟）\n\n"
+                + "目标版本：" + entry.version;
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("确定要进行刷机操作吗？")
+                .setMessage(message)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("确定", (d, w) -> startFlash())
+                .create();
+        dialog.setOnShowListener(d -> {
+            final Button ok = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            ok.setEnabled(false);
+            final int[] left = {5};
+            ok.setText("确定（5 秒）");
+            flashCountdown = new Runnable() {
+                @Override
+                public void run() {
+                    left[0]--;
+                    if (left[0] > 0) {
+                        ok.setText("确定（" + left[0] + " 秒）");
+                        mainHandler.postDelayed(this, 1000L);
+                    } else {
+                        ok.setEnabled(true);
+                        ok.setText("确定");
+                    }
+                }
+            };
+            mainHandler.postDelayed(flashCountdown, 1000L);
+        });
+        dialog.setOnDismissListener(d -> {
+            if (flashCountdown != null) {
+                mainHandler.removeCallbacks(flashCountdown);
+                flashCountdown = null;
+            }
+        });
+        dialog.show();
+    }
+
+    /** 校验内置包 → 启动刷写引擎。整个过程在后台读取，避免主线程卡顿。 */
+    private void startFlash() {
+        final FirmwareCatalog.Entry entry = selectedFirmware;
+        final String current = state.firmwareVersion;
+        if (entry == null || flashInProgress) {
+            return;
+        }
+        if (!channel.isConnected()) {
+            Toast.makeText(this, "耳机未连接", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (current == null || current.isEmpty()) {
+            Toast.makeText(this, "尚未读取到设备当前版本，请先刷新", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (FirmwareCatalog.crossMajor(entry.version, current)) {
+            new AlertDialog.Builder(this)
+                    .setTitle("已阻止跨大版本刷写")
+                    .setMessage("设备当前为 " + current + "，所选固件为 " + entry.version
+                            + "，跨大版本刷写官方未验证，存在变砖风险，因此不提供入口。")
+                    .setPositiveButton("知道了", null)
+                    .show();
+            return;
+        }
+        final String report = FirmwareCatalog.otaReportVersion(entry.version, current);
+
+        flashInProgress = true;
+        flashJustFinished = false;
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        flashProgressBox.setVisibility(View.VISIBLE);
+        barFlash.setProgress(0);
+        tvFlashPercent.setText("0%");
+        tvFlashStage.setText("正在校验内置固件包…");
+        tvFlashDetail.setText("校验 SHA-256，确保包体与官方 CDN 完全一致");
+        btnFlashStart.setText("刷写进行中…");
+        btnFlashStart.setEnabled(false);
+        btnFlashStart.setAlpha(0.45f);
+        btnFlashCancel.setVisibility(View.VISIBLE);
+        renderFlashPage();
+        appendLog("准备刷写 " + entry.version + "（上报版本 " + report + "）");
+
+        new Thread(() -> {
+            try {
+                byte[] data = readAsset(entry.assetBin);
+                String sha = sha256(data);
+                if (!sha.equalsIgnoreCase(entry.sha256)) {
+                    mainHandler.post(() -> abortFlash(
+                            "内置固件包校验失败（SHA-256 不匹配），已中止"));
+                    return;
+                }
+                mainHandler.post(() -> beginTransfer(data, report));
+            } catch (Exception e) {
+                mainHandler.post(() -> abortFlash("读取固件包失败：" + e.getMessage()));
+            }
+        }, "FirmwareLoad").start();
+    }
+
+    private void beginTransfer(byte[] data, String report) {
+        if (!channel.isConnected()) {
+            abortFlash("连接已断开，未开始刷写");
+            return;
+        }
+        tvFlashStage.setText("正在协商升级…");
+        tvFlashDetail.setText("请保持耳机在盒内、盒盖开启");
+        flasher = new FirmwareFlasher(channel, data, report, new FirmwareFlasher.Callback() {
+            @Override
+            public void onStage(String stage) {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                tvFlashStage.setText(stage);
+                appendLog("[刷机] " + stage);
+            }
+
+            @Override
+            public void onProgress(int percent, long recv, long total) {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                barFlash.setProgress(percent);
+                tvFlashPercent.setText(percent + "%");
+                tvFlashDetail.setText(formatSize(recv) + " / " + formatSize(total));
+            }
+
+            @Override
+            public void onLog(String msg) {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                appendLog("[刷机] " + msg);
+            }
+
+            @Override
+            public void onFinished(boolean success, boolean cancelled, String message) {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                onFlashFinished(success, cancelled, message);
+            }
+        });
+        flasher.start();
+    }
+
+    private void onFlashFinished(boolean success, boolean cancelled, String message) {
+        flashInProgress = false;
+        flasher = null;
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        btnFlashStart.setAlpha(1f);
+        btnFlashStart.setText("开始刷入");
+        btnFlashCancel.setVisibility(View.GONE);
+
+        if (success) {
+            flashJustFinished = true;
+            barFlash.setProgress(100);
+            tvFlashPercent.setText("100%");
+            tvFlashStage.setText("刷写完成 · 耳机正在重启");
+            tvFlashDetail.setText("请等待约 1–2 分钟，再回主页点「连接」");
+            appendLog("[刷机] 刷写完成，等待耳机重启");
+            channel.disconnect();
+            new AlertDialog.Builder(this)
+                    .setTitle("刷写完成")
+                    .setMessage("固件已写入耳机，耳机将自动重启。\n\n"
+                            + "请等待约 1–2 分钟，回到主页点「连接」，"
+                            + "并在设置页确认固件版本已变更。")
+                    .setPositiveButton("知道了", null)
+                    .show();
+        } else if (cancelled) {
+            flashProgressBox.setVisibility(View.GONE);
+            appendLog("[刷机] 已取消");
+            Toast.makeText(this, "已取消刷写", Toast.LENGTH_SHORT).show();
+            renderFlashPage();
+        } else {
+            tvFlashStage.setText("刷写失败");
+            tvFlashDetail.setText(message);
+            appendLog("[刷机] 失败：" + message);
+            new AlertDialog.Builder(this)
+                    .setTitle("刷写失败")
+                    .setMessage(message)
+                    .setPositiveButton("知道了", null)
+                    .show();
+            renderFlashPage();
+        }
+    }
+
+    private void abortFlash(String message) {
+        flashInProgress = false;
+        flasher = null;
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        btnFlashStart.setText("开始刷入");
+        btnFlashCancel.setVisibility(View.GONE);
+        flashProgressBox.setVisibility(View.GONE);
+        appendLog("[刷机] " + message);
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+        renderFlashPage();
+    }
+
+    private void confirmCancelFlash() {
+        if (!flashInProgress) {
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("取消刷写？")
+                .setMessage("已传输的数据会作废，耳机不会写入该固件。")
+                .setNegativeButton("继续刷写", null)
+                .setPositiveButton("取消刷写", (d, w) -> {
+                    if (flasher != null) {
+                        flasher.cancel();
+                    }
+                })
+                .show();
+    }
+
+    private byte[] readAsset(String path) throws Exception {
+        try (InputStream in = getAssets().open(path);
+             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+            }
+            return out.toByteArray();
+        }
+    }
+
+    private static String sha256(byte[] data) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        byte[] digest = md.digest(data);
+        StringBuilder sb = new StringBuilder(digest.length * 2);
+        for (byte b : digest) {
+            sb.append(String.format(java.util.Locale.US, "%02x", b));
+        }
+        return sb.toString();
+    }
+
+    private static String formatSize(long bytes) {
+        if (bytes < 1024) {
+            return bytes + " B";
+        }
+        if (bytes < 1024 * 1024) {
+            return String.format(java.util.Locale.US, "%.0f KB", bytes / 1024.0);
+        }
+        return String.format(java.util.Locale.US, "%.2f MB", bytes / (1024.0 * 1024.0));
+    }
+
     // ------------------------------------------------------------ UI 渲染
 
     private void updateUi() {
@@ -1805,6 +2314,9 @@ public class MainActivity extends AppCompatActivity {
         String s = state.settingsText();
         if (tvSettings != null && s.length() > 0) {
             setTextIfChanged(tvSettings, s);
+        }
+        if (currentPage == PAGE_FLASH) {
+            renderFlashPage();
         }
     }
 
@@ -1973,6 +2485,14 @@ public class MainActivity extends AppCompatActivity {
         super.onDestroy();
         mainHandler.removeCallbacks(reconnectTask);
         mainHandler.removeCallbacks(pendingAncTimeout);
+        if (flashCountdown != null) {
+            mainHandler.removeCallbacks(flashCountdown);
+            flashCountdown = null;
+        }
+        // 退出时若仍在刷写，先让设备停止再断开，避免耳机停在半包状态
+        if (flasher != null && flashInProgress) {
+            flasher.cancel();
+        }
         channel.disconnect();
         unregisterBondReceiver();
         unregisterAclReceiver();

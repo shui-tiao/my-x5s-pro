@@ -42,7 +42,8 @@ public final class CommandCatalog {
         List<MbbProtocol.Tlv> tlvs = MbbProtocol.parseTlvs(payload, 2);
         diag.append("IDENTITY TLV=").append(tlvs);
         for (MbbProtocol.Tlv t : tlvs) {
-            String s = new String(t.value, java.nio.charset.StandardCharsets.US_ASCII);
+            String s = new String(t.value, java.nio.charset.StandardCharsets.US_ASCII)
+                    .replace("\0", "").trim();
             switch (t.tag) {
                 case 3:
                     st.model = s;

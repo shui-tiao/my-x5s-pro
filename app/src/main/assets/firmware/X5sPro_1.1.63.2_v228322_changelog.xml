@@ -1,0 +1,32 @@
+<?xml version='1.0' encoding='utf-8'?>
+<root>
+<component name="TCPU" version="1.1.63.2" />
+<default-language name="en-us">1033</default-language>
+<language name="zh-cn">
+<features>
+<feature>亲爱的用户，本次更新提升优化了部分用户体验，推荐您进行更新</feature>
+<feature>【优化】</feature>
+<feature>1.提升压感稳定性</feature>
+<feature>2.优化耳机连接功能</feature>
+<feature>3.优化复位功能</feature>
+<feature>4.优化耳机入耳体验</feature>
+<feature>【注意事项】</feature>
+<feature>1.升级前需确保耳机电量>=20%。</feature>
+<feature>2.升级时需耳机保持连接状态，升级过程请勿操作耳机。</feature>
+</features>
+</language>
+
+<language name="en-us">
+<features>
+<feature>Dear users,this version has improved and optimized user experience. Recommending you to update.</feature>
+<feature>Optimization</feature>
+<feature>1.Improved the stability of pressure sensor</feature>
+<feature>2.Optimized headphone connectivity</feature>
+<feature>3.Optimal reset function</feature>
+<feature>4.Optimize the in-ear experience</feature>
+<feature>Note:</feature>
+<feature>1.Please ensure that the battery level of the earphone is higher than 20% before updating.</feature>
+<feature>2.During updating, the earphone should be connected, and don’t operate them.</feature>
+</features>
+</language>
+</root>
