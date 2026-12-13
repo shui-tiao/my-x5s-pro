@@ -109,8 +109,8 @@ public class FirmwareFlasher {
             return;
         }
         cancelled = true;
-        channel.sendRaw(frame(CMD_OTA, SUB_CANCEL));
-        channel.sendRaw(frame(CMD_OTA, SUB_FOREGROUND, 0x01, 0x01, 0x00));
+        channel.sendRaw(frame(SUB_CANCEL));
+        channel.sendRaw(frame(SUB_FOREGROUND, 0x01, 0x01, 0x00));
     }
 
     /** 设备是否已进入写 Flash 阶段（此时取消可能损坏固件）。 */
@@ -159,7 +159,7 @@ public class FirmwareFlasher {
             }
 
             stage("正在读取刷写参数…");
-            channel.sendRaw(frame(CMD_OTA, SUB_PARAM));
+            channel.sendRaw(frame(SUB_PARAM));
             int[] params = awaitParams(6000);
             if (cancelled) {
                 finish(false, true, "已取消");
@@ -176,7 +176,7 @@ public class FirmwareFlasher {
             log("参数：窗口超时 " + waitWindowSec + "s，校验超时 " + waitVerifySec
                     + "s，包长 " + maxPacket + "，分片 " + chunk + " 字节");
 
-            channel.sendRaw(frame(CMD_OTA, SUB_FOREGROUND, 0x01, 0x01, 0x01));
+            channel.sendRaw(frame(SUB_FOREGROUND, 0x01, 0x01, 0x01));
             stage("正在传输固件…");
             transfer(chunk, waitWindowSec, waitVerifySec);
         } catch (InterruptedException e) {
@@ -261,7 +261,14 @@ public class FirmwareFlasher {
                     }
                     if (total > 0 && recv >= 0) {
                         int pc = (int) Math.min(100, recv * 100 / total);
-                        reportProgress(pc, recv, total);
+                        // 设备上报的 total 不含 742 字节 App 头，与整包长度差 1 KB；
+                        // 界面统一按整包长度显示，按比例把设备进度折算过来，避免 975/974 来回跳
+                        long shown = sentBytes;
+                        long scaled = recv * firmware.length / total;
+                        if (scaled > shown) {
+                            shown = scaled;
+                        }
+                        reportProgress(pc, shown, firmware.length);
                     }
                     break;
                 }
@@ -280,7 +287,7 @@ public class FirmwareFlasher {
                         break;
                     }
                     // 设备会连发 2–3 次，每次都必须回裸 09 06
-                    channel.sendRaw(frame(CMD_OTA, SUB_VERIFY));
+                    channel.sendRaw(frame(SUB_VERIFY));
                     if (!verified) {
                         verified = true;
                         // 从这里开始设备在写 Flash，09 08 可能导致写入中断，禁止取消
@@ -530,6 +537,13 @@ public class FirmwareFlasher {
         return MbbProtocol.frame(payload);
     }
 
+    /**
+     * 组 {@code 09 <sub> <body...>} 帧。
+     *
+     * <p><b>第一个参数就是子命令</b>，SID {@code 09} 由本方法自动补上。不要写成
+     * {@code frame(CMD_OTA, SUB_PARAM)}：那会生成 {@code 09 09 02}，设备按未知子命令拒绝
+     * （1.2.6 之前刷机一直失败就是这个原因）。
+     */
     static byte[] frame(int sub, int... body) {
         byte[] payload = new byte[2 + body.length];
         payload[0] = CMD_OTA;
@@ -605,8 +619,8 @@ public class FirmwareFlasher {
         if (!success && !wasCancelled) {
             // 失败时先取消升级会话再离开前台，避免设备停在半开的升级状态；
             // 成功时不发，避免干扰设备正在进行的 Flash 写入（取消路径已在 cancel() 里发过）
-            channel.sendRaw(frame(CMD_OTA, SUB_CANCEL));
-            channel.sendRaw(frame(CMD_OTA, SUB_FOREGROUND, 0x01, 0x01, 0x00));
+            channel.sendRaw(frame(SUB_CANCEL));
+            channel.sendRaw(frame(SUB_FOREGROUND, 0x01, 0x01, 0x00));
         }
         main.post(() -> callback.onFinished(success, wasCancelled, message));
     }

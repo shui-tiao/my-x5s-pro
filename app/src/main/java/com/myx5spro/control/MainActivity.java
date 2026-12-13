@@ -207,9 +207,10 @@ public class MainActivity extends AppCompatActivity {
     private static final String KEY_ICON_STYLE = "app_icon_style";
     private static final String KEY_THEME_MODE = "theme_mode";
     private static final String KEY_SHORTCUTS_ENABLED = "launcher_shortcuts_enabled";
-    /** 刷机提交写入后的重启窗口（毫秒时间戳）：期间禁止主动连接，避免打断设备写 Flash。 */
+    /** 刷机提交写入后的重启窗口（毫秒时间戳）：只用于横幅提示，不再阻塞手动连接。 */
     private static final String KEY_FLASH_REBOOT_UNTIL = "flash_reboot_until";
-    private static final long FLASH_REBOOT_WINDOW_MS = 150_000L;
+    /** 实测写完 Flash 到可重连约 15–25 秒，取 30 秒留余量。 */
+    private static final long FLASH_REBOOT_WINDOW_MS = 30_000L;
     /** 桌面图标长按快捷菜单：Intent action 与模式 extra（详见 applyShortcutState）。 */
     private static final String ACTION_SET_ANC = "com.myx5spro.control.action.SET_ANC";
     private static final String EXTRA_ANC_MODE = "anc_mode";
@@ -648,8 +649,9 @@ public class MainActivity extends AppCompatActivity {
             connectBtnVisibility = View.GONE;
         } else if (inFlashRebootWindow()) {
             key = "reboot";
-            sub = "设备正在写 Flash 并重启，请等 1–2 分钟";
-            connectBtnVisibility = View.GONE;
+            // 提示归提示，连接按钮保留：耳机十几秒就回来了，不该把入口藏起来
+            sub = "设备写完 Flash 正在重启，可点「连接」立即重试";
+            connectBtnVisibility = View.VISIBLE;
         } else if (bannerMsg != null) {
             key = "msg:" + bannerMsg;
             sub = "点击「连接」重试";
@@ -897,12 +899,6 @@ public class MainActivity extends AppCompatActivity {
             Toast.makeText(this, "刷写进行中，请等待完成或先取消", Toast.LENGTH_SHORT).show();
             return;
         }
-        if (inFlashRebootWindow()) {
-            // 09 06 之后设备在写 Flash 并重启（约 90–150s），此时连上去只会打断/失败
-            Toast.makeText(this, "耳机正在写入固件并重启，请等 1–2 分钟后再连接",
-                    Toast.LENGTH_LONG).show();
-            return;
-        }
         mainHandler.removeCallbacks(reconnectTask);
         target = device;
         connecting = true;
@@ -1088,9 +1084,8 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         if (inFlashRebootWindow()) {
-            // 设备正在写 Flash/重启：连上去只会失败或干扰，等窗口结束再让用户手动连接
+            // 只做提示：手动刷新/点连接一律放行，失败会走正常的重试退避
             updateBanner();
-            return;
         }
         if (!channel.isConnected()) {
             BluetoothDevice d = target != null ? target : rememberedDevice();
@@ -2091,7 +2086,7 @@ public class MainActivity extends AppCompatActivity {
                 + "请先强制停止「荣耀智慧空间」，避免它抢占蓝牙通道\n"
                 + "充电盒与耳机电量建议高于 50%\n"
                 + "刷写过程中请勿断开蓝牙、勿操作耳机\n"
-                + "完成后耳机会自动重启（约 1–2 分钟）\n\n"
+                + "完成后耳机会自动重启（约 20–30 秒）\n\n"
                 + "目标版本：" + entry.version;
         if (state.batteryCase > 0 && state.batteryCase < 50) {
             message += "\n\n警告：当前充电盒电量约 " + state.batteryCase
@@ -2286,7 +2281,7 @@ public class MainActivity extends AppCompatActivity {
 
         if (success) {
             flashJustFinished = true;
-            // 09 06 后设备要写 Flash 并重启约 90–150s，期间（含杀进程重开）禁止主动连接
+            // 09 06 后设备要写 Flash 并重启，实测约 15–25 秒；窗口只用于横幅提示，不阻塞手动连接
             getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
                     .putLong(KEY_FLASH_REBOOT_UNTIL,
                             System.currentTimeMillis() + FLASH_REBOOT_WINDOW_MS)
@@ -2297,13 +2292,13 @@ public class MainActivity extends AppCompatActivity {
             barFlash.setProgress(100);
             tvFlashPercent.setText("100%");
             tvFlashStage.setText("校验通过 · 耳机正在写入并重启");
-            tvFlashDetail.setText("请等待约 1–2 分钟，再回主页点「连接」核对版本");
+            tvFlashDetail.setText("约 20–30 秒后回主页点「连接」核对版本");
             appendLog("[刷机] 校验通过，等待耳机重启");
             channel.disconnect();
             new AlertDialog.Builder(this)
                     .setTitle("写入已开始")
                     .setMessage("固件已通过耳机校验，设备正在写入并会自动重启。\n\n"
-                            + "请等待约 1–2 分钟，回到主页点「连接」，"
+                            + "约 20–30 秒后回到主页点「连接」，"
                             + "并在设置页确认固件版本是否已变更——"
                             + "只有重启后读到新版本，才算真正刷入成功。")
                     .setPositiveButton("知道了", null)
@@ -2690,3 +2685,4 @@ public class MainActivity extends AppCompatActivity {
         unregisterAclReceiver();
     }
 }
+
