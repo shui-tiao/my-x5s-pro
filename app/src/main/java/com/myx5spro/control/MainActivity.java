@@ -1849,7 +1849,7 @@ public class MainActivity extends AppCompatActivity {
                 if (sb.length() > 0) {
                     sb.append('\n');
                 }
-                sb.append("• ").append(line);
+                sb.append(line);
             }
             tvLog.setText(sb.length() == 0 ? "该版本未提供更新日志" : sb.toString());
             item.setOnClickListener(v -> selectFirmware(entry));
@@ -1995,10 +1995,10 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         String message = "刷机存在风险，您需要自行承担后果。\n\n"
-                + "• 耳机必须放在充电盒内，并保持盒盖开启\n"
-                + "• 充电盒与耳机电量建议高于 50%\n"
-                + "• 刷写过程中请勿断开蓝牙、勿操作耳机\n"
-                + "• 完成后耳机会自动重启（约 1–2 分钟）\n\n"
+                + "耳机必须放在充电盒内，并保持盒盖开启\n"
+                + "充电盒与耳机电量建议高于 50%\n"
+                + "刷写过程中请勿断开蓝牙、勿操作耳机\n"
+                + "完成后耳机会自动重启（约 1–2 分钟）\n\n"
                 + "目标版本：" + entry.version;
         if (state.firmwareVersion == null || state.firmwareVersion.isEmpty()) {
             message += "\n\n注意：未读取到设备当前版本，将按 1.1.99.9 上报；"
