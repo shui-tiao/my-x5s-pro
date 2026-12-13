@@ -156,24 +156,25 @@ public final class FirmwareCatalog {
     /**
      * 计算 {@code 09 01} 要上报的版本串。
      *
-     * <p>设备规则：上报版本必须 ≥ 当前版本，否则回 109019 拒绝。固件包本体才是真正写入的内容，
-     * 上报串既不持久化也不与包内容比对（官方实测：报 1.1.99.9 成功刷入 1.1.63.2）。
-     * 因此：
-     * <ul>
-     *   <li>目标版本 ≥ 当前版本 → 直接报目标版本；</li>
-     *   <li>目标版本 &lt; 当前版本（降级）→ 保留当前版本前两段，末两段抬到 99.9，
-     *       既保证大于当前版本，又保持官方接受的格式。</li>
-     * </ul>
+     * <p>设备规则：上报版本必须高于当前版本；固件包本体才是真正写入的内容，
+     * 上报串既不持久化，也不与包内容比对（官方实测：报 1.1.99.9 成功刷入 1.1.63.2）。
+     *
+     * <p>1.1.63.2 真机实测：上报与当前版本完全相同的 {@code 1.1.63.2} 会被设备以
+     * 109003（版本串不被接受）直接拒绝；而同一台设备此前用 {@code 1.1.99.9}
+     * 走过官方完整流程。因此这里不再上报目标版本本身，而是保留当前版本前两段、
+     * 末两段抬到 99.9，始终报一个严格更高的版本；若当前已是 1.1.99.x，
+     * 再抬到 99.99，避免相等。
      */
-    public static String otaReportVersion(String target, String current) {
+    public static String otaReportVersion(String current) {
         if (current == null || current.trim().length() == 0) {
-            return target;
-        }
-        if (compareVersion(target, current) >= 0) {
-            return target;
+            return "1.1.99.9";
         }
         int[] c = parseVersion(current);
-        return c[0] + "." + c[1] + ".99.9";
+        String candidate = c[0] + "." + c[1] + ".99.9";
+        if (compareVersion(candidate, current) <= 0) {
+            candidate = c[0] + "." + c[1] + ".99.99";
+        }
+        return candidate;
     }
 
     /** 跨大版本判断（首段不同视为跨代，降级风险高，界面需额外警告）。 */

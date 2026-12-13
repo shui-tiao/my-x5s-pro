@@ -137,14 +137,21 @@ public class FirmwareFlasher {
             sleep(200);
 
             stage("正在协商升级…");
-            channel.sendRaw(otaRequestFrame(reportVersion));
+            byte[] request = otaRequestFrame(reportVersion);
+            log("09 01 上报版本 " + reportVersion + "，请求帧 " + hex(request));
+            channel.sendRaw(request);
             int code = awaitRequestAck(9000);
             if (cancelled) {
                 finish(false, true, "已取消");
                 return;
             }
             if (code != ERR_OK) {
-                finish(false, false, describeCode(code));
+                if (code == ERR_BAD_VERSION) {
+                    finish(false, false, "设备拒绝上报版本 " + reportVersion
+                            + "（109003，版本串格式/版本不被接受）");
+                } else {
+                    finish(false, false, describeCode(code));
+                }
                 return;
             }
 
@@ -535,6 +542,17 @@ public class FirmwareFlasher {
     private static long readU32(byte[] b, int off) {
         return ((long) (b[off] & 0xFF) << 24) | ((b[off + 1] & 0xFF) << 16)
                 | ((b[off + 2] & 0xFF) << 8) | (b[off + 3] & 0xFF);
+    }
+
+    private static String hex(byte[] data) {
+        StringBuilder sb = new StringBuilder(data.length * 3);
+        for (byte b : data) {
+            if (sb.length() > 0) {
+                sb.append(' ');
+            }
+            sb.append(String.format("%02X", b));
+        }
+        return sb.toString();
     }
 
     /** 错误码转用户可读文案。 */

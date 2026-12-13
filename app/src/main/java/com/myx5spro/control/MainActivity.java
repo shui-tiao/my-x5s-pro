@@ -2170,7 +2170,7 @@ public class MainActivity extends AppCompatActivity {
         // 版本未知时按 1.1.99.9 上报：对任何 1.1.x 设备都 ≥ 当前版本；
         // 若设备更高（如 1.4.x）设备会回 109019 拒绝，不会写入
         final String report = versionKnown
-                ? FirmwareCatalog.otaReportVersion(entry.version, current)
+                ? FirmwareCatalog.otaReportVersion(current)
                 : "1.1.99.9";
 
         flashInProgress = true;
