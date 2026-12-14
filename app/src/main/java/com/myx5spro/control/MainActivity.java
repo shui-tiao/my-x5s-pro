@@ -187,6 +187,8 @@ public class MainActivity extends AppCompatActivity {
     private boolean connecting;
     /** 首次 onResume 跳过（连接由 onCreate 负责），之后回到前台自动重连。 */
     private boolean firstResume = true;
+    /** 应用是否在前台：后台不排任何自动重连，避免进程被缓存后仍持续建链耗电。 */
+    private boolean inForeground;
     /** 本次连接是否已发送过官方握手序列（01 27 / 01 3a / 01 3e / 01 07）。 */
     private boolean handshakeSent;
     private BluetoothDevice target;
@@ -199,6 +201,8 @@ public class MainActivity extends AppCompatActivity {
     private final android.os.Handler mainHandler =
             new android.os.Handler(android.os.Looper.getMainLooper());
     private static final int RECONNECT_MAX_ATTEMPTS = 10;
+    /** 系统层仍在线（串口可能被智慧空间占用）时的重连上限：同样必须有界，不能无限空转。 */
+    private static final int RECONNECT_MAX_SYSTEM = 12;
     private static final long RECONNECT_DELAY_MS = 3000;
     /** 记住上次成功连接的耳机地址，下次打开/重连直接连它，不再弹设备选择。 */
     private static final String PREFS_NAME = "earbud_prefs";
@@ -261,6 +265,10 @@ public class MainActivity extends AppCompatActivity {
     private final Runnable reconnectTask = new Runnable() {
         @Override
         public void run() {
+            // 后台一律不重连：回前台由 onResume → refresh 负责重新建立连接
+            if (!inForeground) {
+                return;
+            }
             if (!channel.isConnected() && !connecting && target != null) {
                 startConnect(target);
             }
@@ -526,10 +534,20 @@ public class MainActivity extends AppCompatActivity {
                     return;
                 }
                 if (flashJustFinished) {
-                    // 耳机正在重启：跳过一次自动重连，避免抢占设备
+                    // 耳机正在重启：只跳过这一次重连循环，标志即刻消费掉，
+                    // 后续失败走有上限的正常退避，不会因标志残留而永远不重连/无限重连
+                    flashJustFinished = false;
                     bannerMsg = "固件已提交写入，等待耳机重启后点「连接」核对版本";
                     updateUi();
                     renderFlashPage();
+                    if (inFlashRebootWindow() && inForeground) {
+                        // 窗口结束后只补一次连接尝试（实测 15–25s 可回连）
+                        long until = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                                .getLong(KEY_FLASH_REBOOT_UNTIL, 0L);
+                        long delay = Math.max(1000L, until - System.currentTimeMillis()) + 2000L;
+                        mainHandler.removeCallbacks(reconnectTask);
+                        mainHandler.postDelayed(reconnectTask, delay);
+                    }
                     return;
                 }
                 // 切换 LDAC 会让耳机重启蓝牙栈、SPP 掉线，自动重连直到耳机恢复
@@ -857,9 +875,9 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * 断开后自动重连调度：系统层仍连接耳机时不设上限、按退避间隔持续重试
-     * （串口可能被智慧空间临时占用，等它释放即可连上）；
-     * 系统层也断开（耳机真的离线）才按 3s × 10 次有限重试，全部失败转手动连接。
+     * 断开后自动重连调度：只在前台进行，且一律有上限。
+     * 系统层仍连接耳机（串口可能被智慧空间临时占用）时按 3s/8s/15s 退避重试至多 12 次；
+     * 系统层也断开（耳机真的离线）时至多 10 次。全部失败转手动连接，后台不排任何重试。
      */
     private void scheduleAutoReconnect(String reason) {
         mainHandler.removeCallbacks(reconnectTask);
@@ -868,12 +886,29 @@ public class MainActivity extends AppCompatActivity {
             updateUi();
             return;
         }
+        if (!inForeground) {
+            // 后台不重试：进程可能长期被缓存，无限建链会持续耗电
+            bannerMsg = "未连接（" + reason + "），回到应用后自动重连";
+            updateUi();
+            return;
+        }
+        if (inFlashRebootWindow()) {
+            // 耳机正在写 Flash/重启：不进入重试循环，只在窗口结束后补一次连接
+            long until = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                    .getLong(KEY_FLASH_REBOOT_UNTIL, 0L);
+            long delay = Math.max(1000L, until - System.currentTimeMillis()) + 2000L;
+            bannerMsg = "耳机正在写入固件并重启，稍后自动重试一次";
+            updateUi();
+            mainHandler.postDelayed(reconnectTask, delay);
+            return;
+        }
         boolean systemOnline = systemConnected == null || systemConnected;
-        if (!systemOnline && reconnectAttempts >= RECONNECT_MAX_ATTEMPTS) {
+        int cap = systemOnline ? RECONNECT_MAX_SYSTEM : RECONNECT_MAX_ATTEMPTS;
+        if (reconnectAttempts >= cap) {
             reconnectAttempts = 0;
             bannerMsg = "自动重连失败（" + reason + "），请确认耳机开机并在附近后点「连接」";
             updateUi();
-            appendLog("自动重连已达上限 " + RECONNECT_MAX_ATTEMPTS + " 次，停止重试");
+            appendLog("自动重连已达上限 " + cap + " 次，停止重试");
             return;
         }
         reconnectAttempts++;
@@ -881,11 +916,11 @@ public class MainActivity extends AppCompatActivity {
         long delay = reconnectAttempts <= 3 ? RECONNECT_DELAY_MS
                 : reconnectAttempts <= 6 ? 8000L : 15000L;
         if (systemOnline) {
-            bannerMsg = "耳机已连接（系统），串口通道暂不可用（可能被智慧空间占用），持续重试中（第 "
-                    + reconnectAttempts + " 次）";
+            bannerMsg = "耳机已连接（系统），串口通道暂不可用（可能被智慧空间占用），重试中 "
+                    + reconnectAttempts + "/" + cap;
         } else {
             bannerMsg = "耳机已断开（" + reason + "），自动重连中 "
-                    + reconnectAttempts + "/" + RECONNECT_MAX_ATTEMPTS;
+                    + reconnectAttempts + "/" + cap;
         }
         updateUi();
         appendLog("耳机断开（" + reason + "），" + (delay / 1000) + "s 后重连（第 "
@@ -903,7 +938,8 @@ public class MainActivity extends AppCompatActivity {
         target = device;
         connecting = true;
         bannerMsg = null;
-        flashJustFinished = false;
+        // 注意：这里不清 flashJustFinished——耳机重启窗口内手动连接失败时，
+        // 仍要跳过重连循环；只有真正连上（onConnected）才算重启结束
         // 换了设备/重连后旧版本号不再可信，等 01 07 重新读；避免拿上一台设备的版本做跨代判断
         state.firmwareVersion = null;
         state.prodId = null;
@@ -2208,6 +2244,8 @@ public class MainActivity extends AppCompatActivity {
 
     private void beginTransfer(byte[] data, String report) {
         if (isFinishing() || isDestroyed()) {
+            // 界面已关闭：走统一中止路径释放唤醒锁/常亮，不能把锁留到 6 分钟超时
+            abortFlash("界面已关闭，刷写已中止");
             return;
         }
         if (flashCancelRequested) {
@@ -2261,6 +2299,8 @@ public class MainActivity extends AppCompatActivity {
 
             @Override
             public void onFinished(boolean success, boolean cancelled, String message) {
+                // 先无条件释放唤醒锁与常亮：即使界面已销毁也不能把锁留到超时
+                releaseFlashWakeLock();
                 if (isFinishing() || isDestroyed()) {
                     return;
                 }
@@ -2350,7 +2390,9 @@ public class MainActivity extends AppCompatActivity {
                 }
             }
             if (flashWakeLock != null && !flashWakeLock.isHeld()) {
-                flashWakeLock.acquire(15 * 60 * 1000L);
+                // 上限 6 分钟：实测传输约 84s + 写入兜底 4 分钟，正常路径都会提前主动释放；
+                // 超时只是异常兜底，不设过长以免异常时长时间耗电
+                flashWakeLock.acquire(6 * 60 * 1000L);
             }
         } catch (Exception ignored) {
             // 个别 ROM 限制后台唤醒锁：失败不阻断刷写，仍有 KEEP_SCREEN_ON 兜底
@@ -2650,6 +2692,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        inForeground = true;
         ensureShortcutsPublished();
         // 首次进入由 onCreate 负责连接；之后每次从后台回到前台都自动重连/刷新，
         // 省掉手动点「刷新状态」（官方 APP 常会抢占 SPP 导致回来时连接已断）。
@@ -2660,10 +2703,32 @@ public class MainActivity extends AppCompatActivity {
         if (!hasBtPermission()) {
             return;
         }
+        reconnectAttempts = 0; // 回前台视为全新一轮重试
         if (!channel.isConnected()) {
             appendLog("回到前台，自动重新连接耳机");
         }
         refresh();
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        inForeground = false;
+        if (!flashInProgress) {
+            // 退到后台立即停止一切重连并释放 SPP：进程可能被系统长期缓存，
+            // 挂着 socket / 定时重连会持续唤醒 CPU 和蓝牙射频耗电。
+            // 回前台由 onResume → refresh 重新连接。
+            mainHandler.removeCallbacks(reconnectTask);
+            reconnectAttempts = 0;
+            if (channel.isConnected() || connecting) {
+                appendLog("应用退到后台，断开耳机连接以省电");
+            }
+            connecting = false;
+            channel.disconnectQuiet();
+            clearConnectedState();
+            updateUi();
+        }
+        // flashInProgress 时保持连接与唤醒锁：刷写线程依赖 SPP 持续收发
     }
 
     @Override
