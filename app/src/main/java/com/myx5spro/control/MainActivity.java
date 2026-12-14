@@ -1007,8 +1007,8 @@ public class MainActivity extends AppCompatActivity {
                 boolean connected = BluetoothDevice.ACTION_ACL_CONNECTED.equals(intent.getAction());
                 systemConnected = connected;
                 appendLog(connected ? "系统已连接耳机" : "系统已断开耳机");
-                if (connected && !channel.isConnected() && !connecting) {
-                    // 系统刚连上而串口还没连上：立即触发一轮重连
+                if (connected && inForeground && !channel.isConnected() && !connecting) {
+                    // 系统刚连上而串口还没连上：立即触发一轮重连（后台不触发，省电）
                     mainHandler.removeCallbacks(reconnectTask);
                     mainHandler.post(reconnectTask);
                 }
@@ -2714,21 +2714,15 @@ public class MainActivity extends AppCompatActivity {
     protected void onStop() {
         super.onStop();
         inForeground = false;
-        if (!flashInProgress) {
-            // 退到后台立即停止一切重连并释放 SPP：进程可能被系统长期缓存，
-            // 挂着 socket / 定时重连会持续唤醒 CPU 和蓝牙射频耗电。
-            // 回前台由 onResume → refresh 重新连接。
-            mainHandler.removeCallbacks(reconnectTask);
-            reconnectAttempts = 0;
-            if (channel.isConnected() || connecting) {
-                appendLog("应用退到后台，断开耳机连接以省电");
-            }
-            connecting = false;
-            channel.disconnectQuiet();
-            clearConnectedState();
-            updateUi();
+        // 退到后台只停「重连」，不断开既有连接：
+        // 空闲的 SPP socket 阻塞在 read() 上几乎不耗电，真正的耗电来自反复建链；
+        // 保留连接可以让「切出去两三秒再回来」立刻恢复，不必重新握手。
+        mainHandler.removeCallbacks(reconnectTask);
+        reconnectAttempts = 0;
+        if (!flashInProgress && !channel.isConnected() && !connecting) {
+            // 后台期间连接已断：不在后台重试，回前台由 onResume → refresh 连一次
+            appendLog("应用退到后台，后台期间不自动重连");
         }
-        // flashInProgress 时保持连接与唤醒锁：刷写线程依赖 SPP 持续收发
     }
 
     @Override
