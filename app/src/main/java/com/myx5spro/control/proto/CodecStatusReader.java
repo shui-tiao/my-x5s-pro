@@ -23,7 +23,8 @@ import java.util.function.Consumer;
  *   <li>监听 {@code CODEC_CONFIG_CHANGED} 广播，从 {@code EXTRA_CODEC_STATUS} 读
  *       ——{@link BluetoothCodecStatus} 与 {@link BluetoothCodecStatus#EXTRA_CODEC_STATUS}
  *       在 Android 13 起已是公开 API，说明这条路径是有意开放给应用的；</li>
- *   <li>都拿不到时由界面退回耳机侧 LDAC 开关状态做近似显示。</li>
+ *   <li>都拿不到时返回 null，界面据此隐藏标签；不用耳机侧 LDAC 开关做近似，
+ *       开关为开并不代表当前音频链路真的跑在 LDAC 上。</li>
  * </ol>
  */
 public final class CodecStatusReader {

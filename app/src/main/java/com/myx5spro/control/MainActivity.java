@@ -1082,8 +1082,9 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void onReceive(Context context, Intent intent) {
                 String label = CodecStatusReader.fromIntent(intent);
+                // 广播里没有可用配置（如链路重置）时一并清掉，避免标签停在旧协议上
+                codecLabel = label;
                 if (label != null) {
-                    codecLabel = label;
                     appendLog("[编解码] 系统切换为 " + label);
                 }
                 updateCodecBadge();
@@ -1129,33 +1130,20 @@ public class MainActivity extends AppCompatActivity {
     /**
      * 刷新已连接卡片右侧的编解码器标签。
      *
-     * <p>拿不到系统值时先退回耳机侧的 LDAC 开关状态（能确定是否 LDAC），
-     * 其余情况显示「未获取」而不是猜一个协议，避免误导。
+     * <p>只显示系统明确告知的编解码器；拿不到就整个藏掉标签，
+     * 不拿耳机侧的 LDAC 开关做近似（开关为开不等于当前链路真的跑在 LDAC 上）。
      */
     private void updateCodecBadge() {
         if (tvBannerCodec == null) {
             return;
         }
-        String label = null;
-        boolean certain = false;
-        if (channel.isConnected()) {
-            if (codecLabel != null) {
-                label = codecLabel;
-                certain = true;
-            } else if (state.ldacOn == EarbudCommands.SWITCH_ON) {
-                label = "LDAC";
-                certain = true;
-            } else {
-                label = "编解码未获取";
-            }
-        }
+        String label = channel.isConnected() ? codecLabel : null;
         if (label == null) {
             tvBannerCodec.setVisibility(View.GONE);
             return;
         }
         tvBannerCodec.setText(label);
-        tvBannerCodec.setTextColor(ContextCompat.getColor(this,
-                certain ? R.color.accent_text : R.color.text_tertiary));
+        tvBannerCodec.setTextColor(ContextCompat.getColor(this, R.color.accent_text));
         tvBannerCodec.setVisibility(View.VISIBLE);
     }
 
@@ -2939,7 +2927,7 @@ public class MainActivity extends AppCompatActivity {
         int cycleValue = state.holdCycleL >= 0 ? state.holdCycleL : state.holdCycleR;
         renderSetting(chipCycle, cycleValue < 0, holdCycleShort(cycleValue), SKELETON_RADIUS_CHIP_DP);
 
-        // 设置页：设备信息
+        // 开发者选项页：设备信息
         StringBuilder info = new StringBuilder();
         if (state.deviceName != null) {
             info.append("设备: ").append(state.deviceName).append('\n');

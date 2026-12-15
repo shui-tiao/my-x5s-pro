@@ -819,32 +819,6 @@
                         style="@style/Widget_Earbuds_CardTitle"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="设备信息" />
-
-                    <TextView
-                        android:id="@+id/tv_info"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:minHeight="48dp"
-                        android:text="连接耳机后自动读取"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="13sp"
-                        android:lineSpacingMultiplier="1.4" />
-                </LinearLayout>
-
-                <LinearLayout
-                    style="@style/Widget_Earbuds_Card"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:orientation="vertical"
-                    android:padding="16dp">
-
-                    <TextView
-                        style="@style/Widget_Earbuds_CardTitle"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
                         android:text="外观" />
 
                     <TextView
@@ -1312,6 +1286,33 @@
                             android:textColor="@color/text_tertiary"
                             android:textSize="22sp" />
                     </LinearLayout>
+                </LinearLayout>
+
+                <!-- 设备信息（从设置页移入：属于诊断信息，放开发者选项更合适） -->
+                <LinearLayout
+                    style="@style/Widget_Earbuds_Card"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <TextView
+                        style="@style/Widget_Earbuds_CardTitle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="设备信息" />
+
+                    <TextView
+                        android:id="@+id/tv_info"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:minHeight="48dp"
+                        android:text="连接耳机后自动读取"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="13sp"
+                        android:lineSpacingMultiplier="1.4" />
                 </LinearLayout>
 
                 <!-- 全部设置 -->
