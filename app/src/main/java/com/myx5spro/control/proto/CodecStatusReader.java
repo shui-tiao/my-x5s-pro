@@ -98,7 +98,7 @@ public final class CodecStatusReader {
         }
     }
 
-    /** 把编解码器配置转成短标签，如 {@code LDAC · 96k}。 */
+    /** 把编解码器配置转成短标签，如 {@code LDAC · 96k · 24bit}。 */
     public static String describe(BluetoothCodecStatus status) {
         if (status == null) {
             return null;
@@ -123,8 +123,17 @@ public final class CodecStatusReader {
         if (name == null) {
             return null;
         }
+        // 采样率与位深都是系统实际协商出来的值，缺哪项就省哪项，不补默认值
+        StringBuilder sb = new StringBuilder(name);
         String rate = sampleRateText(cfg);
-        return rate == null ? name : name + " · " + rate;
+        if (rate != null) {
+            sb.append(" · ").append(rate);
+        }
+        String bits = bitsText(cfg);
+        if (bits != null) {
+            sb.append(" · ").append(bits);
+        }
+        return sb.toString();
     }
 
     private static String codecName(int type) {
@@ -163,6 +172,24 @@ public final class CodecStatusReader {
                     return "176.4k";
                 case BluetoothCodecConfig.SAMPLE_RATE_192000:
                     return "192k";
+                default:
+                    return null;
+            }
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    /** 位深：16 / 24 / 32bit；系统回报 NONE 时不显示。 */
+    private static String bitsText(BluetoothCodecConfig cfg) {
+        try {
+            switch (cfg.getBitsPerSample()) {
+                case BluetoothCodecConfig.BITS_PER_SAMPLE_16:
+                    return "16bit";
+                case BluetoothCodecConfig.BITS_PER_SAMPLE_24:
+                    return "24bit";
+                case BluetoothCodecConfig.BITS_PER_SAMPLE_32:
+                    return "32bit";
                 default:
                     return null;
             }

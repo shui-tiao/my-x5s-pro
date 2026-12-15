@@ -127,8 +127,10 @@
                         android:paddingTop="3dp"
                         android:paddingRight="8dp"
                         android:paddingBottom="3dp"
+                        android:maxLines="1"
+                        android:singleLine="true"
                         android:textColor="@color/text_secondary"
-                        android:textSize="11sp"
+                        android:textSize="10sp"
                         android:visibility="gone" />
 
                     <TextView
