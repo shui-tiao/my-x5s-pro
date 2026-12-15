@@ -30,9 +30,20 @@ public final class FirmwareCatalog {
         public final String assetChangelog;
         public final String sha256;
         public final long fileSize;
+        /** 用户从文件选择的自定义固件：数据不在 assets 里，由界面自行持有。 */
+        public final boolean custom;
+        /** 自定义固件的原始文件名，内置包为 null。 */
+        public final String fileName;
 
         Entry(String version, String buildId, String buildDate, String assetBin,
               String assetChangelog, String sha256, long fileSize) {
+            this(version, buildId, buildDate, assetBin, assetChangelog, sha256, fileSize,
+                    false, null);
+        }
+
+        Entry(String version, String buildId, String buildDate, String assetBin,
+              String assetChangelog, String sha256, long fileSize,
+              boolean custom, String fileName) {
             this.version = version;
             this.buildId = buildId;
             this.buildDate = buildDate;
@@ -40,12 +51,111 @@ public final class FirmwareCatalog {
             this.assetChangelog = assetChangelog;
             this.sha256 = sha256;
             this.fileSize = fileSize;
+            this.custom = custom;
+            this.fileName = fileName;
         }
 
         /** 大小的人类可读文本，如 877 KB。 */
         public String sizeText() {
             return (fileSize / 1024) + " KB";
         }
+
+        /** 是否已识别出版本号（自定义固件可能识别不出）。 */
+        public boolean hasVersion() {
+            return version != null && version.trim().length() > 0;
+        }
+    }
+
+    /** App 头长度（0x2E6），设备进度里的 total 不含这段。 */
+    public static final int APP_HEADER_SIZE = 742;
+    /** App 头固定标识：00 01 00 88 00 00 00 E6 00 00 01 80。 */
+    private static final byte[] HEADER_MAGIC = {
+            0x00, 0x01, 0x00, (byte) 0x88, 0x00, 0x00, 0x00, (byte) 0xE6,
+            0x00, 0x00, 0x01, (byte) 0x80
+    };
+    /** 头内包体长度的偏移（4 字节大端，不含 742 字节头）。 */
+    private static final int OFF_BODY_LENGTH = 0xC0;
+    private static final int OFF_BUILD_DATE = 0x90;
+    private static final int OFF_BUILD_TIME = 0xA0;
+
+    /** 自定义固件头解析结果。 */
+    public static final class HeaderInfo {
+        public final boolean valid;
+        public final String buildDate;
+        public final String buildTime;
+        public final long bodyLength;
+        public final String error;
+
+        HeaderInfo(boolean valid, String buildDate, String buildTime, long bodyLength,
+                   String error) {
+            this.valid = valid;
+            this.buildDate = buildDate;
+            this.buildTime = buildTime;
+            this.bodyLength = bodyLength;
+            this.error = error;
+        }
+    }
+
+    /**
+     * 校验自定义固件文件是否符合官方镜像格式。
+     *
+     * <p>只做格式与自洽性检查：头标识、包体长度与文件大小是否吻合。
+     * 真正的固件合法性由耳机在 {@code 09 06} 阶段核对摘要决定——格式不对的包
+     * 会在校验阶段被设备拒绝，不会写进 Flash。
+     */
+    public static HeaderInfo parseHeader(byte[] data) {
+        if (data == null) {
+            return new HeaderInfo(false, null, null, 0, "文件读取失败");
+        }
+        if (data.length <= APP_HEADER_SIZE + 4096) {
+            return new HeaderInfo(false, null, null, 0,
+                    "文件太小（" + data.length + " 字节），不是完整固件包");
+        }
+        for (int i = 0; i < HEADER_MAGIC.length; i++) {
+            if (data[i] != HEADER_MAGIC[i]) {
+                return new HeaderInfo(false, null, null, 0,
+                        "文件头标识不匹配，不是 X5s Pro 的固件包");
+            }
+        }
+        long body = ((long) (data[OFF_BODY_LENGTH] & 0xFF) << 24)
+                | ((long) (data[OFF_BODY_LENGTH + 1] & 0xFF) << 16)
+                | ((long) (data[OFF_BODY_LENGTH + 2] & 0xFF) << 8)
+                | (long) (data[OFF_BODY_LENGTH + 3] & 0xFF);
+        long expect = body + APP_HEADER_SIZE;
+        if (expect != data.length) {
+            return new HeaderInfo(false, null, null, body,
+                    "包体长度不自洽：头内声明 " + body + " 字节（合计 " + expect
+                            + "），实际文件 " + data.length + " 字节，可能下载不完整或被改动");
+        }
+        return new HeaderInfo(true, readAscii(data, OFF_BUILD_DATE, 16),
+                readAscii(data, OFF_BUILD_TIME, 16), body, null);
+    }
+
+    /** 读取定长 ASCII 字段，遇 0 截断。 */
+    private static String readAscii(byte[] data, int off, int len) {
+        int end = off;
+        while (end < off + len && end < data.length && data[end] != 0) {
+            end++;
+        }
+        return new String(data, off, Math.max(0, end - off)).trim();
+    }
+
+    /** 从文件名猜测版本号（如 X5sPro_1.1.64.2_v285088.bin → 1.1.64.2）；识别不出返回 ""。 */
+    public static String guessVersion(String fileName) {
+        if (fileName == null) {
+            return "";
+        }
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("(\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3})")
+                .matcher(fileName);
+        return m.find() ? m.group(1) : "";
+    }
+
+    /** 构造一个自定义固件条目（数据由界面持有，不进 assets）。 */
+    public static Entry custom(String fileName, String version, String buildDate,
+                               long fileSize, String sha256) {
+        return new Entry(version == null ? "" : version, "自定义", buildDate, null, null,
+                sha256, fileSize, true, fileName);
     }
 
     private static final String DIR = "firmware/";

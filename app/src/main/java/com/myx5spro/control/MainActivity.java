@@ -40,6 +40,7 @@ import androidx.core.content.ContextCompat;
 
 import com.myx5spro.control.proto.CommandCatalog;
 import com.myx5spro.control.proto.CommandProbe;
+import com.myx5spro.control.proto.CodecStatusReader;
 import com.myx5spro.control.proto.EarbudCommands;
 import com.myx5spro.control.proto.EarbudState;
 import com.myx5spro.control.proto.FirmwareCatalog;
@@ -169,6 +170,14 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvFlashDetail;
     private TextView btnFlashStart;
     private TextView btnFlashCancel;
+    /** 自定义固件入口（从文件选择）。 */
+    private View rowCustomFirmware;
+    private TextView tvCustomTitle;
+    private TextView tvCustomMeta;
+    private TextView tvCustomBadge;
+    /** 用户选定并已通过格式自检的自定义固件；数据留在内存里，不再依赖 Uri 权限。 */
+    private byte[] customFirmwareBytes;
+    private FirmwareCatalog.Entry customFirmwareEntry;
     private final List<FirmwareCatalog.Entry> firmwareEntries = FirmwareCatalog.all();
     private final Map<String, View> firmwareRows = new HashMap<>();
     private final Map<String, TextView> firmwareBadges = new HashMap<>();
@@ -196,6 +205,11 @@ public class MainActivity extends AppCompatActivity {
     /** 系统层（ACL）耳机连接状态：true=已连接 false=已断开 null=未知（按已连接处理）。 */
     private Boolean systemConnected;
     private BroadcastReceiver aclReceiver;
+    /** 已连接卡片右侧的编解码器标签，如 LDAC · 96k。 */
+    private TextView tvBannerCodec;
+    /** 系统上报的当前编解码器；null 表示尚未取到。 */
+    private String codecLabel;
+    private BroadcastReceiver codecReceiver;
 
     /** 断开后自动重连：切换 LDAC 会让耳机重启蓝牙栈、SPP 掉线，需等耳机恢复再重试。 */
     private final android.os.Handler mainHandler =
@@ -215,6 +229,9 @@ public class MainActivity extends AppCompatActivity {
     private static final String KEY_FLASH_REBOOT_UNTIL = "flash_reboot_until";
     /** 实测写完 Flash 到可重连约 15–25 秒，取 30 秒留余量。 */
     private static final long FLASH_REBOOT_WINDOW_MS = 30_000L;
+    /** 「检查更新」跳转的发布页（GitHub Releases）。 */
+    private static final String RELEASE_PAGE_URL =
+            "https://github.com/shui-tiao/my-x5s-pro/releases/latest";
     /** 桌面图标长按快捷菜单：Intent action 与模式 extra（详见 applyShortcutState）。 */
     private static final String ACTION_SET_ANC = "com.myx5spro.control.action.SET_ANC";
     private static final String EXTRA_ANC_MODE = "anc_mode";
@@ -321,6 +338,7 @@ public class MainActivity extends AppCompatActivity {
         ivBannerIcon = findViewById(R.id.iv_banner_icon);
         tvBannerTitle = findViewById(R.id.tv_banner_title);
         tvBannerSub = findViewById(R.id.tv_banner_sub);
+        tvBannerCodec = findViewById(R.id.tv_banner_codec);
         btnConnect = findViewById(R.id.btn_connect);
         btnConnect.setOnClickListener(v -> pickDevice());
 
@@ -417,6 +435,11 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.row_flash_entry).setOnClickListener(v -> showPage(PAGE_FLASH));
         btnFlashStart.setOnClickListener(v -> showFlashWarning());
         btnFlashCancel.setOnClickListener(v -> confirmCancelFlash());
+        rowCustomFirmware = findViewById(R.id.row_custom_firmware);
+        tvCustomTitle = findViewById(R.id.tv_custom_title);
+        tvCustomMeta = findViewById(R.id.tv_custom_meta);
+        tvCustomBadge = findViewById(R.id.tv_custom_badge);
+        rowCustomFirmware.setOnClickListener(v -> onCustomFirmwareClicked());
         buildFirmwareList();
 
         // ---- 设置页：重连后自动恢复播放（默认关闭）----
@@ -432,6 +455,11 @@ public class MainActivity extends AppCompatActivity {
             appendLog("重连后自动恢复播放: " + (autoResumePlayback ? "开" : "关"));
         });
         renderAutoResume();
+
+        // ---- 设置页：检查更新（跳系统浏览器到 Releases 页面）----
+        TextView tvAboutVersion = findViewById(R.id.tv_about_version);
+        tvAboutVersion.setText("当前版本 " + versionName() + "（versionCode " + versionCode() + "）");
+        findViewById(R.id.row_check_update).setOnClickListener(v -> openReleasePage());
 
         // ---- 设置页：桌面长按快捷菜单（默认开启）----
         shortcutsEnabled = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
@@ -501,6 +529,9 @@ public class MainActivity extends AppCompatActivity {
                 state.deviceName = deviceName;
                 updateBanner();
                 refresh();
+                // 新连接后重新取一次实际编解码器（切 LDAC 重启蓝牙后也会走到这里）
+                codecLabel = null;
+                queryCodec();
                 // 切换 LDAC 后重连成功：等音频链路恢复再发播放键
                 if (resumePlaybackPending) {
                     resumePlaybackPending = false;
@@ -525,6 +556,8 @@ public class MainActivity extends AppCompatActivity {
                 connecting = false;
                 // 断开后旧状态已失效，清空以免界面停留在「已开启/已关闭」的假象
                 clearConnectedState();
+                codecLabel = null;
+                updateCodecBadge();
                 ancHintMsg = null;
                 if (flashInProgress) {
                     // 刷写中掉线：不自动重连，交给刷写引擎报失败，避免握手帧干扰
@@ -566,6 +599,7 @@ public class MainActivity extends AppCompatActivity {
         });
 
         registerAclReceiver();
+        registerCodecReceiver();
         showPage(PAGE_MAIN);
         updateBanner();
         // 初始渲染：未读取的电量/设置项显示骨架屏
@@ -654,6 +688,7 @@ public class MainActivity extends AppCompatActivity {
      * 避免读取设置期间连续刷新造成忽明忽暗。
      */
     private void updateBanner() {
+        updateCodecBadge();
         String key;
         String sub;
         int connectBtnVisibility;
@@ -1032,6 +1067,98 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    // ------------------------------------------------------------ 编解码器显示
+
+    /**
+     * 监听系统编解码器变化广播。
+     *
+     * <p>Android 13 起 {@code BluetoothCodecStatus} 与 {@code EXTRA_CODEC_STATUS}
+     * 都是公开 API，说明系统有意把当前编解码器开放给应用读取。
+     */
+    private void registerCodecReceiver() {
+        unregisterCodecReceiver();
+        IntentFilter f = new IntentFilter(CodecStatusReader.ACTION_CODEC_CONFIG_CHANGED);
+        codecReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                String label = CodecStatusReader.fromIntent(intent);
+                if (label != null) {
+                    codecLabel = label;
+                    appendLog("[编解码] 系统切换为 " + label);
+                }
+                updateCodecBadge();
+            }
+        };
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(codecReceiver, f, Context.RECEIVER_EXPORTED);
+            } else {
+                registerReceiver(codecReceiver, f);
+            }
+        } catch (Exception e) {
+            codecReceiver = null;
+            appendLog("注册编解码器广播失败：" + e.getMessage());
+        }
+    }
+
+    private void unregisterCodecReceiver() {
+        if (codecReceiver != null) {
+            try {
+                unregisterReceiver(codecReceiver);
+            } catch (IllegalArgumentException ignored) {
+            }
+            codecReceiver = null;
+        }
+    }
+
+    /** 主动查一次当前编解码器；隐藏 API 被拦时返回 null，等广播或退回 LDAC 状态。 */
+    private void queryCodec() {
+        if (!channel.isConnected() || target == null) {
+            codecLabel = null;
+            updateCodecBadge();
+            return;
+        }
+        CodecStatusReader.query(this, target, label -> {
+            if (label != null && channel.isConnected()) {
+                codecLabel = label;
+            }
+            updateCodecBadge();
+        });
+    }
+
+    /**
+     * 刷新已连接卡片右侧的编解码器标签。
+     *
+     * <p>拿不到系统值时先退回耳机侧的 LDAC 开关状态（能确定是否 LDAC），
+     * 其余情况显示「未获取」而不是猜一个协议，避免误导。
+     */
+    private void updateCodecBadge() {
+        if (tvBannerCodec == null) {
+            return;
+        }
+        String label = null;
+        boolean certain = false;
+        if (channel.isConnected()) {
+            if (codecLabel != null) {
+                label = codecLabel;
+                certain = true;
+            } else if (state.ldacOn == EarbudCommands.SWITCH_ON) {
+                label = "LDAC";
+                certain = true;
+            } else {
+                label = "编解码未获取";
+            }
+        }
+        if (label == null) {
+            tvBannerCodec.setVisibility(View.GONE);
+            return;
+        }
+        tvBannerCodec.setText(label);
+        tvBannerCodec.setTextColor(ContextCompat.getColor(this,
+                certain ? R.color.accent_text : R.color.text_tertiary));
+        tvBannerCodec.setVisibility(View.VISIBLE);
+    }
+
     // ------------------------------------------------------------ 通信
 
     private void handleFrame(byte[] payload) {
@@ -1260,6 +1387,9 @@ public class MainActivity extends AppCompatActivity {
             state.audio3d = EarbudCommands.SWITCH_OFF;
         }
         updateUi();
+        // LDAC 开关变化会改变实际编解码器：先按耳机侧状态更新标签，重连后再由系统值校准
+        codecLabel = null;
+        updateCodecBadge();
         new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
                 () -> channel.sendRaw(EarbudCommands.ldacQueryFrame()), 500);
     }
@@ -1980,6 +2110,7 @@ public class MainActivity extends AppCompatActivity {
             box.setVisibility(open ? View.VISIBLE : View.GONE);
             expand.setText(open ? "收起官方更新日志 ▴" : "查看官方更新日志 ▾");
         }
+        renderCustomRow();
         renderFlashPage();
     }
 
@@ -2038,8 +2169,11 @@ public class MainActivity extends AppCompatActivity {
         if (selectedFirmware == null) {
             tvFlashTarget.setText("尚未选择版本");
         } else {
-            tvFlashTarget.setText("目标版本 " + selectedFirmware.version);
+            tvFlashTarget.setText("目标版本 " + (selectedFirmware.hasVersion()
+                    ? selectedFirmware.version
+                    : "未知 · " + selectedFirmware.fileName));
             crossMajor = current != null && !current.isEmpty()
+                    && selectedFirmware.hasVersion()
                     && FirmwareCatalog.crossMajor(selectedFirmware.version, current);
         }
 
@@ -2060,6 +2194,8 @@ public class MainActivity extends AppCompatActivity {
             hint = "请在上方选择要刷入的版本";
         } else if (crossMajor) {
             hint = "与设备当前固件跨大版本，官方未验证，已禁用";
+        } else if (selectedFirmware.custom && !selectedFirmware.hasVersion()) {
+            hint = "自定义固件 · 版本未知，无法校验跨大版本，请自行确认来源";
         } else {
             int cmp = FirmwareCatalog.compareVersion(selectedFirmware.version, current);
             if (cmp == 0) {
@@ -2103,6 +2239,10 @@ public class MainActivity extends AppCompatActivity {
             // 读不到版本时仍允许刷：按 1.1.99.9 上报，设备若更高会用 109019 拒绝，不会写坏
             return true;
         }
+        if (!selectedFirmware.hasVersion()) {
+            // 自定义固件且文件名里没有版本号：无法判断是否跨大版本，交给警告框二次确认
+            return true;
+        }
         return !FirmwareCatalog.crossMajor(selectedFirmware.version, current);
     }
 
@@ -2123,7 +2263,20 @@ public class MainActivity extends AppCompatActivity {
                 + "充电盒与耳机电量建议高于 50%\n"
                 + "刷写过程中请勿断开蓝牙、勿操作耳机\n"
                 + "完成后耳机会自动重启（约 20–30 秒）\n\n"
-                + "目标版本：" + entry.version;
+                + "目标版本：" + (entry.hasVersion()
+                        ? entry.version : "未知（自定义固件）");
+        if (entry.custom) {
+            message += "\n文件：" + entry.fileName
+                    + "\n构建时间：" + entry.buildDate
+                    + "\n大小：" + formatSize(entry.fileSize)
+                    + "\nSHA-256：" + shortSha(entry.sha256)
+                    + "\n\n该文件由你自行提供，未与官方 CDN 校验过。格式自检只能保证"
+                    + "文件结构完整，不能保证内容适合当前耳机——写坏了需要自行承担。";
+            if (!entry.hasVersion()) {
+                message += "\n\n警告：文件名里识别不到版本号，无法校验是否跨大版本"
+                        + "（1.1.x ↔ 1.4.x 跨代刷写存在变砖风险）。";
+            }
+        }
         if (state.batteryCase > 0 && state.batteryCase < 50) {
             message += "\n\n警告：当前充电盒电量约 " + state.batteryCase
                     + "%，低于 50%，刷写中途断电可能导致耳机无法开机，建议先充电。";
@@ -2189,7 +2342,8 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         boolean versionKnown = current != null && !current.isEmpty();
-        if (versionKnown && FirmwareCatalog.crossMajor(entry.version, current)) {
+        if (versionKnown && entry.hasVersion()
+                && FirmwareCatalog.crossMajor(entry.version, current)) {
             new AlertDialog.Builder(this)
                     .setTitle("已阻止跨大版本刷写")
                     .setMessage("设备当前为 " + current + "，所选固件为 " + entry.version
@@ -2212,24 +2366,39 @@ public class MainActivity extends AppCompatActivity {
         flashProgressBox.setVisibility(View.VISIBLE);
         barFlash.setProgress(0);
         tvFlashPercent.setText("0%");
-        tvFlashStage.setText("正在校验内置固件包…");
-        tvFlashDetail.setText("校验 SHA-256，确保包体与官方 CDN 完全一致");
+        tvFlashStage.setText(entry.custom ? "正在读取自定义固件…" : "正在校验内置固件包…");
+        tvFlashDetail.setText(entry.custom
+                ? "使用选定时的格式自检结果，刷写前再算一次 SHA-256"
+                : "校验 SHA-256，确保包体与官方 CDN 完全一致");
         btnFlashStart.setText("刷写进行中…");
         btnFlashStart.setEnabled(false);
         btnFlashStart.setAlpha(0.45f);
         btnFlashCancel.setVisibility(View.VISIBLE);
         btnFlashCancel.setEnabled(true);
         renderFlashPage();
-        appendLog("准备刷写 " + entry.version + "（上报版本 " + report + "）");
+        appendLog("准备刷写 " + (entry.hasVersion() ? entry.version : entry.fileName)
+                + "（上报版本 " + report + "）");
 
         new Thread(() -> {
             try {
-                byte[] data = readAsset(entry.assetBin);
-                String sha = sha256(data);
-                if (!sha.equalsIgnoreCase(entry.sha256)) {
-                    mainHandler.post(() -> abortFlash(
-                            "内置固件包校验失败（SHA-256 不匹配），已中止"));
-                    return;
+                byte[] data;
+                if (entry.custom) {
+                    // 自定义固件在选定文件时已读过一次并做过格式自检，直接用内存里那份
+                    data = customFirmwareBytes;
+                    if (data == null) {
+                        mainHandler.post(() -> abortFlash("自定义固件数据已丢失，请重新选择文件"));
+                        return;
+                    }
+                    String sha = sha256(data);
+                    mainHandler.post(() -> appendLog("[刷机] 自定义固件 SHA-256 " + sha));
+                } else {
+                    data = readAsset(entry.assetBin);
+                    String sha = sha256(data);
+                    if (!sha.equalsIgnoreCase(entry.sha256)) {
+                        mainHandler.post(() -> abortFlash(
+                                "内置固件包校验失败（SHA-256 不匹配），已中止"));
+                        return;
+                    }
                 }
                 if (flashCancelRequested) {
                     mainHandler.post(() -> abortFlash("已取消"));
@@ -2442,6 +2611,254 @@ public class MainActivity extends AppCompatActivity {
                 out.write(buf, 0, n);
             }
             return out.toByteArray();
+        }
+    }
+
+    // ------------------------------------------------------------ 自定义固件
+
+    /** 选择固件文件的请求码。 */
+    private static final int REQ_PICK_FIRMWARE = 0x51;
+    /** 自定义固件大小上限：官方包约 1 MB，超过 8 MB 显然不是这个机型的包。 */
+    private static final int CUSTOM_FIRMWARE_MAX = 8 * 1024 * 1024;
+
+    /** 点自定义固件行：未选过就打开文件选择器，已选过则给出「重新选择 / 移除」。 */
+    private void onCustomFirmwareClicked() {
+        if (flashInProgress) {
+            Toast.makeText(this, "刷写进行中，请等待完成或先取消", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (customFirmwareEntry != null) {
+            new AlertDialog.Builder(this)
+                    .setTitle(customFirmwareEntry.fileName)
+                    .setItems(new CharSequence[]{"重新选择文件", "移除自定义固件"}, (d, w) -> {
+                        if (w == 0) {
+                            pickFirmwareFile();
+                        } else {
+                            clearCustomFirmware();
+                        }
+                    })
+                    .show();
+            return;
+        }
+        pickFirmwareFile();
+    }
+
+    private void pickFirmwareFile() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivityForResult(i, REQ_PICK_FIRMWARE);
+        } catch (Exception e) {
+            // 个别 ROM 没有 DocumentsUI：退回通用获取方式
+            Intent fallback = new Intent(Intent.ACTION_GET_CONTENT);
+            fallback.addCategory(Intent.CATEGORY_OPENABLE);
+            fallback.setType("*/*");
+            try {
+                startActivityForResult(fallback, REQ_PICK_FIRMWARE);
+            } catch (Exception e2) {
+                Toast.makeText(this, "没有可用的文件选择器", Toast.LENGTH_LONG).show();
+            }
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_PICK_FIRMWARE && resultCode == RESULT_OK
+                && data != null && data.getData() != null) {
+            loadCustomFirmware(data.getData());
+        }
+    }
+
+    /** 读取并校验所选文件；校验在后台线程完成，避免主线程读大文件卡顿。 */
+    private void loadCustomFirmware(android.net.Uri uri) {
+        tvCustomMeta.setText("正在读取并校验文件…");
+        new Thread(() -> {
+            String name = displayName(uri);
+            byte[] bytes;
+            try {
+                bytes = readUri(uri);
+            } catch (Exception e) {
+                mainHandler.post(() -> {
+                    renderCustomRow();
+                    Toast.makeText(this, "读取文件失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
+                });
+                return;
+            }
+            FirmwareCatalog.HeaderInfo info = FirmwareCatalog.parseHeader(bytes);
+            if (!info.valid) {
+                mainHandler.post(() -> {
+                    renderCustomRow();
+                    new AlertDialog.Builder(this)
+                            .setTitle("无法使用该文件")
+                            .setMessage(info.error + "\n\n请选择官方 CDN 下载的原始 .bin（742 字节 App 头 + 固件体），"
+                                    + "不要在解压/转存过程中修改文件。")
+                            .setPositiveButton("知道了", null)
+                            .show();
+                });
+                return;
+            }
+            String sha;
+            try {
+                sha = sha256(bytes);
+            } catch (Exception e) {
+                sha = "";
+            }
+            final String fsha = sha;
+            final String fname = name;
+            mainHandler.post(() -> {
+                customFirmwareBytes = bytes;
+                customFirmwareEntry = FirmwareCatalog.custom(fname,
+                        FirmwareCatalog.guessVersion(fname),
+                        info.buildDate == null || info.buildDate.isEmpty()
+                                ? "未知" : info.buildDate + " " + info.buildTime,
+                        bytes.length, fsha);
+                appendLog("已选择自定义固件 " + fname + "（" + bytes.length + " 字节，头内包体 "
+                        + info.bodyLength + "，SHA-256 " + shortSha(fsha) + "）");
+                selectCustomFirmware();
+            });
+        }, "FirmwarePick").start();
+    }
+
+    /** 选中自定义固件：清掉内置版本行的选中态。 */
+    private void selectCustomFirmware() {
+        selectedFirmware = customFirmwareEntry;
+        for (Map.Entry<String, View> e : firmwareRows.entrySet()) {
+            View row = e.getValue();
+            row.setSelected(false);
+            View box = row.findViewById(R.id.item_changelog_box);
+            box.setVisibility(View.GONE);
+            TextView expand = row.findViewById(R.id.tv_item_expand);
+            expand.setText("查看官方更新日志 ▾");
+        }
+        renderCustomRow();
+        renderFlashPage();
+    }
+
+    private void clearCustomFirmware() {
+        boolean wasSelected = selectedFirmware != null && selectedFirmware.custom;
+        customFirmwareBytes = null;
+        customFirmwareEntry = null;
+        if (wasSelected) {
+            selectedFirmware = null;
+        }
+        renderCustomRow();
+        renderFlashPage();
+    }
+
+    /** 刷新自定义固件行的标题、说明与徽标。 */
+    private void renderCustomRow() {
+        if (rowCustomFirmware == null) {
+            return;
+        }
+        if (customFirmwareEntry == null) {
+            tvCustomTitle.setText("从文件选择固件…");
+            tvCustomMeta.setText("支持官方 CDN 原始 .bin（742 字节头 + 固件体），选定后自检格式");
+            tvCustomBadge.setVisibility(View.GONE);
+            return;
+        }
+        FirmwareCatalog.Entry e = customFirmwareEntry;
+        tvCustomTitle.setText(e.fileName);
+        StringBuilder meta = new StringBuilder();
+        meta.append("构建 ").append(e.buildDate)
+                .append(" · ").append(formatSize(e.fileSize))
+                .append(" · SHA-256 ").append(shortSha(e.sha256));
+        if (!e.hasVersion()) {
+            meta.append("\n未能从文件名识别版本号，将无法做跨大版本校验");
+        }
+        tvCustomMeta.setText(meta.toString());
+        boolean selected = selectedFirmware != null && selectedFirmware.custom;
+        tvCustomBadge.setText(selected ? "已选中" : "待选择");
+        tvCustomBadge.setTextColor(ContextCompat.getColor(this,
+                selected ? R.color.accent_text : R.color.text_secondary));
+        tvCustomBadge.setBackgroundResource(selected
+                ? R.drawable.bg_flash_badge_accent : R.drawable.bg_flash_badge);
+        tvCustomBadge.setVisibility(View.VISIBLE);
+    }
+
+    private static String shortSha(String sha) {
+        if (sha == null || sha.length() < 16) {
+            return sha == null ? "" : sha;
+        }
+        return sha.substring(0, 16) + "…";
+    }
+
+    /** 读取所选的 content Uri（上限 8 MB）。 */
+    private byte[] readUri(android.net.Uri uri) throws Exception {
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) {
+                throw new Exception("无法打开所选文件");
+            }
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            int total = 0;
+            while ((n = in.read(buf)) > 0) {
+                total += n;
+                if (total > CUSTOM_FIRMWARE_MAX) {
+                    throw new Exception("文件超过 8 MB，不是该机型的固件包");
+                }
+                out.write(buf, 0, n);
+            }
+            return out.toByteArray();
+        }
+    }
+
+    /** 取文件的显示名，用于展示与版本号猜测；取不到时退回 Uri 末段。 */
+    private String displayName(android.net.Uri uri) {
+        try (android.database.Cursor c = getContentResolver().query(uri, null, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
+                if (idx >= 0) {
+                    String name = c.getString(idx);
+                    if (name != null && name.length() > 0) {
+                        return name;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        String last = uri.getLastPathSegment();
+        return last == null ? "firmware.bin" : last;
+    }
+
+    // ------------------------------------------------------------ 版本与更新
+
+    /** 当前 App 版本名，如 1.2.11。 */
+    private String versionName() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "未知";
+        }
+    }
+
+    /** 当前 App versionCode。 */
+    private long versionCode() {
+        try {
+            android.content.pm.PackageInfo pi = getPackageManager()
+                    .getPackageInfo(getPackageName(), 0);
+            return Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                    ? pi.getLongVersionCode() : pi.versionCode;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    /** 在系统浏览器打开 GitHub Releases 页面（检查更新）。 */
+    private void openReleasePage() {
+        Intent i = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(RELEASE_PAGE_URL));
+        i.addCategory(Intent.CATEGORY_BROWSABLE);
+        try {
+            startActivity(i);
+        } catch (Exception e) {
+            new AlertDialog.Builder(this)
+                    .setTitle("无法打开浏览器")
+                    .setMessage("请手动访问：\n" + RELEASE_PAGE_URL)
+                    .setPositiveButton("知道了", null)
+                    .show();
         }
     }
 
@@ -2742,6 +3159,7 @@ public class MainActivity extends AppCompatActivity {
         channel.disconnectQuiet();
         unregisterBondReceiver();
         unregisterAclReceiver();
+        unregisterCodecReceiver();
     }
 }
 
