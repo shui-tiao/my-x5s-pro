@@ -10,6 +10,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ShortcutInfo;
 import android.content.pm.ShortcutManager;
@@ -18,8 +19,11 @@ import android.media.AudioManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
+import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.Button;
@@ -78,6 +82,7 @@ public class MainActivity extends AppCompatActivity {
     private static final int PAGE_SETTINGS = 1;
     private static final int PAGE_DEV = 2;
     private static final int PAGE_FLASH = 3;
+    private static final int PAGE_LOG = 4;
     private int currentPage = PAGE_MAIN;
 
     private final EarbudState state = new EarbudState();
@@ -88,8 +93,42 @@ public class MainActivity extends AppCompatActivity {
     private View pageSettings;
     private View pageDev;
     private View pageFlash;
+    private View pageLog;
     private TextView tvPageTitle;
     private ImageView btnBack;
+
+    // ---- 首页编辑（增删 / 拖拽排序控制组件）----
+    /** 首页右上角编辑图标（仅主页显示）。 */
+    private ImageView btnEditHome;
+    private TextView tvEditHint;
+    private LinearLayout homeControls;
+    private View hiddenCard;
+    private LinearLayout hiddenList;
+    private View cardAnc;
+    private View cardSound;
+    private View cardGrip;
+    private View editBarAnc;
+    private View editBarSound;
+    private View editBarGrip;
+    private boolean homeEditing;
+    /** 首页控制组件完整顺序（含已隐藏的），取值为 COMP_*。 */
+    private List<String> homeOrder = new ArrayList<>();
+    /** 已被移除（隐藏）的组件。 */
+    private final Set<String> hiddenComponents = new java.util.LinkedHashSet<>();
+    /** 正在拖拽的卡片；null 表示未在拖拽。 */
+    private View dragCard;
+    private float touchDownRawY;
+    private float dragStartRawY;
+    private float dragStartTransY;
+    /** 卡片内原本可点击的控件：编辑模式下临时取消 clickable，让触摸落到卡片上实现任意位置拖拽。 */
+    private final List<View> cardClickableChildren = new ArrayList<>();
+    private int dragTargetIndex = -1;
+    private static final String COMP_ANC = "anc";
+    private static final String COMP_SOUND = "sound";
+    private static final String COMP_GRIP = "grip";
+    private static final String[] DEFAULT_HOME_ORDER = {COMP_ANC, COMP_SOUND, COMP_GRIP};
+    private static final String KEY_HOME_ORDER = "home_component_order";
+    private static final String KEY_HOME_HIDDEN = "home_component_hidden";
 
     /** 连接状态横幅。 */
     private View banner;
@@ -328,10 +367,13 @@ public class MainActivity extends AppCompatActivity {
         pageDev = findViewById(R.id.page_dev);
         tvPageTitle = findViewById(R.id.tv_page_title);
         btnBack = findViewById(R.id.btn_back);
-        btnBack.setOnClickListener(v -> showPage(PAGE_MAIN));
+        btnBack.setOnClickListener(v -> showPage(currentPage == PAGE_LOG ? PAGE_DEV : PAGE_MAIN));
         findViewById(R.id.btn_settings).setOnClickListener(v -> showPage(PAGE_SETTINGS));
         findViewById(R.id.btn_dev).setOnClickListener(v -> showPage(PAGE_DEV));
         findViewById(R.id.btn_refresh).setOnClickListener(v -> refresh());
+        btnEditHome = findViewById(R.id.btn_edit_home);
+        btnEditHome.setOnClickListener(v -> toggleHomeEdit());
+        initHomeComponents();
 
         // ---- 状态横幅 ----
         banner = findViewById(R.id.banner);
@@ -416,6 +458,18 @@ public class MainActivity extends AppCompatActivity {
         etProbeInterval = findViewById(R.id.et_probe_interval);
         etRaw = findViewById(R.id.et_raw);
         logScroll = findViewById(R.id.log_scroll);
+        pageLog = findViewById(R.id.page_log);
+        findViewById(R.id.row_log_entry).setOnClickListener(v -> showPage(PAGE_LOG));
+        findViewById(R.id.btn_copy_log).setOnClickListener(v -> {
+            if (logBuf.length() == 0) {
+                Toast.makeText(this, "日志为空", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            android.content.ClipboardManager cm =
+                    (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("earbud_log", logBuf.toString()));
+            Toast.makeText(this, "已复制全部日志", Toast.LENGTH_SHORT).show();
+        });
         deviceList = findViewById(R.id.device_list);
 
         // ---- 固件刷机（开发者选项 → 独立页面）----
@@ -622,15 +676,26 @@ public class MainActivity extends AppCompatActivity {
             Toast.makeText(this, "刷写进行中，请等待完成或先取消", Toast.LENGTH_SHORT).show();
             return;
         }
+        if (page != PAGE_MAIN && homeEditing) {
+            exitHomeEdit();
+        }
         currentPage = page;
         pageMain.setVisibility(page == PAGE_MAIN ? View.VISIBLE : View.GONE);
         pageSettings.setVisibility(page == PAGE_SETTINGS ? View.VISIBLE : View.GONE);
         pageDev.setVisibility(page == PAGE_DEV ? View.VISIBLE : View.GONE);
         pageFlash.setVisibility(page == PAGE_FLASH ? View.VISIBLE : View.GONE);
+        pageLog.setVisibility(page == PAGE_LOG ? View.VISIBLE : View.GONE);
         btnBack.setVisibility(page == PAGE_MAIN ? View.GONE : View.VISIBLE);
+        btnEditHome.setVisibility(page == PAGE_MAIN ? View.VISIBLE : View.GONE);
         tvPageTitle.setText(page == PAGE_SETTINGS ? "设置与关于"
                 : page == PAGE_DEV ? "开发者选项"
-                : page == PAGE_FLASH ? "固件刷机" : "我的X5s Pro");
+                : page == PAGE_FLASH ? "固件刷机"
+                : page == PAGE_LOG ? "运行日志"
+                : homeEditing ? "编辑首页" : "我的X5s Pro");
+        if (page == PAGE_LOG) {
+            tvLog.setText(logBuf.toString());
+            logScroll.post(() -> logScroll.fullScroll(View.FOCUS_DOWN));
+        }
         if (page == PAGE_FLASH) {
             renderFlashPage();
             if (channel.isConnected()) {
@@ -647,7 +712,13 @@ public class MainActivity extends AppCompatActivity {
             Toast.makeText(this, "刷写进行中，请等待完成或先取消", Toast.LENGTH_SHORT).show();
             return;
         }
-        if (currentPage != PAGE_MAIN) {
+        if (currentPage == PAGE_MAIN && homeEditing) {
+            exitHomeEdit();
+            return;
+        }
+        if (currentPage == PAGE_LOG) {
+            showPage(PAGE_DEV);
+        } else if (currentPage != PAGE_MAIN) {
             showPage(PAGE_MAIN);
         } else {
             super.onBackPressed();
@@ -895,6 +966,9 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void pickDevice() {
+        if (homeEditing) {
+            return;
+        }
         if (!hasBtPermission()) {
             requestBtPermission();
             return;
@@ -1265,8 +1339,7 @@ public class MainActivity extends AppCompatActivity {
                 }
                 channel.sendRaw(EarbudCommands.deviceInfoFrame());
                 channel.sendRaw(EarbudCommands.identityFrame());
-                channel.sendRaw(EarbudCommands.ancQueryFrame());
-                channel.sendRaw(EarbudCommands.holdCycleQueryFrame());
+                sendStateQueries();
                 readAllSettings(0);
             }, hs.length * 250L + 300L);
             updateUi();
@@ -1274,8 +1347,7 @@ public class MainActivity extends AppCompatActivity {
         }
         channel.sendRaw(EarbudCommands.deviceInfoFrame());
         channel.sendRaw(EarbudCommands.identityFrame());
-        channel.sendRaw(EarbudCommands.ancQueryFrame());
-        channel.sendRaw(EarbudCommands.holdCycleQueryFrame());
+        sendStateQueries();
         readAllSettings(0);
         if (target != null) {
             int b = com.myx5spro.control.proto.BatteryReader.queryDeviceBattery(target);
@@ -1312,6 +1384,9 @@ public class MainActivity extends AppCompatActivity {
      * 备选老路径 {@code 2B 04 01 02 01 <level>}。
      */
     private void setAncLevel(int level) {
+        if (homeEditing) {
+            return;
+        }
         if (!channel.isConnected()) {
             appendLog("未连接，无法设置降噪等级");
             return;
@@ -1329,6 +1404,9 @@ public class MainActivity extends AppCompatActivity {
     // ------------------------------------------------------------ EQ / LDAC / 空间音频 / 快捷操作
 
     private void setEq(int v) {
+        if (homeEditing) {
+            return;
+        }
         if (!channel.isConnected()) {
             appendLog("未连接，无法设置 EQ");
             return;
@@ -1344,6 +1422,9 @@ public class MainActivity extends AppCompatActivity {
 
     /** LDAC 切换二次确认：切换会让耳机重启蓝牙，并自动关闭空间音频（与官方一致）。 */
     private void confirmLdac(boolean on) {
+        if (homeEditing) {
+            return;
+        }
         if (!channel.isConnected()) {
             appendLog("未连接，无法设置 LDAC");
             return;
@@ -1358,6 +1439,9 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void setLdac(boolean on) {
+        if (homeEditing) {
+            return;
+        }
         if (!channel.isConnected()) {
             appendLog("未连接，无法设置 LDAC");
             return;
@@ -1383,6 +1467,9 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void setAudio3d(boolean on) {
+        if (homeEditing) {
+            return;
+        }
         if (!channel.isConnected()) {
             appendLog("未连接，无法设置空间环绕声");
             return;
@@ -1871,21 +1958,29 @@ public class MainActivity extends AppCompatActivity {
             // 刷写期间绝不插入 2B 查询帧
             return;
         }
-        appendLog("== 读取全部设置 ==");
-        byte[][] queries = {
-                EarbudCommands.eqQueryFrame(),
-                EarbudCommands.ldacQueryFrame(),
-                EarbudCommands.audio3dQueryFrame(),
-                EarbudCommands.pinchQueryFrame(EarbudCommands.PINCH_PROP_TWICE_LEFT),
-                EarbudCommands.pinchQueryFrame(EarbudCommands.PINCH_PROP_TWICE_RIGHT),
-                EarbudCommands.pinchQueryFrame(EarbudCommands.PINCH_PROP_THREE_LEFT),
-                EarbudCommands.pinchQueryFrame(EarbudCommands.PINCH_PROP_THREE_RIGHT),
-                EarbudCommands.holdQueryFrame(EarbudCommands.HOLD_PROP_NORMAL),
-                EarbudCommands.holdCycleQueryFrame(),
-        };
+        // 隐藏的组件不再读取对应设置
+        List<byte[]> queries = new ArrayList<>();
+        if (!hiddenComponents.contains(COMP_SOUND)) {
+            queries.add(EarbudCommands.eqQueryFrame());
+            queries.add(EarbudCommands.ldacQueryFrame());
+            queries.add(EarbudCommands.audio3dQueryFrame());
+        }
+        if (!hiddenComponents.contains(COMP_GRIP)) {
+            queries.add(EarbudCommands.pinchQueryFrame(EarbudCommands.PINCH_PROP_TWICE_LEFT));
+            queries.add(EarbudCommands.pinchQueryFrame(EarbudCommands.PINCH_PROP_TWICE_RIGHT));
+            queries.add(EarbudCommands.pinchQueryFrame(EarbudCommands.PINCH_PROP_THREE_LEFT));
+            queries.add(EarbudCommands.pinchQueryFrame(EarbudCommands.PINCH_PROP_THREE_RIGHT));
+            queries.add(EarbudCommands.holdQueryFrame(EarbudCommands.HOLD_PROP_NORMAL));
+            queries.add(EarbudCommands.holdCycleQueryFrame());
+        }
+        if (queries.isEmpty()) {
+            appendLog("首页设置类组件均已隐藏，跳过读取设置");
+            return;
+        }
+        appendLog("== 读取全部设置 ==" + (hiddenComponents.isEmpty() ? "" : "（跳过已隐藏组件）"));
         android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
-        for (int i = 0; i < queries.length; i++) {
-            final byte[] f = queries[i];
+        for (int i = 0; i < queries.size(); i++) {
+            final byte[] f = queries.get(i);
             h.postDelayed(() -> {
                 if (!flashInProgress) {
                     channel.sendRaw(f);
@@ -1894,11 +1989,24 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    /** 连接/刷新时立即发出的两类状态查询；对应组件被隐藏时不再发送。 */
+    private void sendStateQueries() {
+        if (!hiddenComponents.contains(COMP_ANC)) {
+            channel.sendRaw(EarbudCommands.ancQueryFrame());
+        }
+        if (!hiddenComponents.contains(COMP_GRIP)) {
+            channel.sendRaw(EarbudCommands.holdCycleQueryFrame());
+        }
+    }
+
     private void readAllSettings() {
         readAllSettings(0);
     }
 
     private void setAnc(int mode) {
+        if (homeEditing) {
+            return;
+        }
         if (!channel.isConnected()) {
             appendLog("未连接，无法设置降噪");
             return;
@@ -2006,6 +2114,9 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void pickPinchTwice(final boolean left) {
+        if (homeEditing) {
+            return;
+        }
         showChoice("轻捏两下 · " + (left ? "左耳" : "右耳"),
                 new CharSequence[]{"下一首", "唤醒语音助手", "无操作"},
                 new int[]{EarbudCommands.PINCH_TWICE_NEXT,
@@ -2016,6 +2127,9 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void pickPinchThree(final boolean left) {
+        if (homeEditing) {
+            return;
+        }
         showChoice("轻捏三下 · " + (left ? "左耳" : "右耳"),
                 new CharSequence[]{"上一首", "游戏模式", "无操作"},
                 new int[]{EarbudCommands.PINCH_THREE_PREV,
@@ -2026,6 +2140,9 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void pickHold() {
+        if (homeEditing) {
+            return;
+        }
         showChoice("捏住 2 秒（非来电时）",
                 new CharSequence[]{"噪声控制", "无操作"},
                 new int[]{EarbudCommands.HOLD_NOISE_CTL, EarbudCommands.HOLD_NONE},
@@ -2034,6 +2151,9 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void pickHoldCycle() {
+        if (homeEditing) {
+            return;
+        }
         int current = state.holdCycleL >= 0 ? state.holdCycleL : state.holdCycleR;
         showChoice("捏住轮换",
                 new CharSequence[]{"两个模式（降噪+关闭）",
@@ -3078,7 +3198,622 @@ public class MainActivity extends AppCompatActivity {
             logBuf.delete(0, 10000);
         }
         tvLog.setText(logBuf.toString());
-        logScroll.post(() -> logScroll.fullScroll(View.FOCUS_DOWN));
+        // 正在选择文本时不自动滚动，避免打断复制；其他页面也不需要滚动
+        if (currentPage == PAGE_LOG && !tvLog.hasSelection()) {
+            logScroll.post(() -> logScroll.fullScroll(View.FOCUS_DOWN));
+        }
+    }
+
+    // ------------------------------------------------------------ 首页组件编辑
+
+    private void initHomeComponents() {
+        homeControls = findViewById(R.id.home_controls);
+        // 拖拽时卡片会临时越出容器边界，放开裁剪避免边缘被切掉
+        homeControls.setClipChildren(false);
+        tvEditHint = findViewById(R.id.tv_edit_hint);
+        hiddenCard = findViewById(R.id.hidden_components_card);
+        hiddenList = findViewById(R.id.hidden_components_list);
+        cardAnc = findViewById(R.id.card_anc);
+        cardSound = findViewById(R.id.card_sound);
+        cardGrip = findViewById(R.id.card_grip);
+        editBarAnc = findViewById(R.id.edit_bar_anc);
+        editBarSound = findViewById(R.id.edit_bar_sound);
+        editBarGrip = findViewById(R.id.edit_bar_grip);
+        attachCardDrag(cardAnc);
+        attachCardDrag(cardSound);
+        attachCardDrag(cardGrip);
+        collectCardClickables(cardAnc);
+        collectCardClickables(cardSound);
+        collectCardClickables(cardGrip);
+        findViewById(R.id.remove_anc).setOnClickListener(v -> removeHomeComponent(COMP_ANC));
+        findViewById(R.id.remove_sound).setOnClickListener(v -> removeHomeComponent(COMP_SOUND));
+        findViewById(R.id.remove_grip).setOnClickListener(v -> removeHomeComponent(COMP_GRIP));
+        loadHomeLayout();
+        applyHomeLayout();
+        renderHomeEditState();
+    }
+
+    private static boolean isKnownComponent(String id) {
+        for (String d : DEFAULT_HOME_ORDER) {
+            if (d.equals(id)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String homeComponentName(String id) {
+        if (COMP_ANC.equals(id)) {
+            return "降噪";
+        }
+        if (COMP_SOUND.equals(id)) {
+            return "音效";
+        }
+        if (COMP_GRIP.equals(id)) {
+            return "捏压操作";
+        }
+        return id;
+    }
+
+    private View cardFor(String id) {
+        if (COMP_ANC.equals(id)) {
+            return cardAnc;
+        }
+        if (COMP_SOUND.equals(id)) {
+            return cardSound;
+        }
+        if (COMP_GRIP.equals(id)) {
+            return cardGrip;
+        }
+        return null;
+    }
+
+    private String componentForCard(View card) {
+        if (card == cardAnc) {
+            return COMP_ANC;
+        }
+        if (card == cardSound) {
+            return COMP_SOUND;
+        }
+        if (card == cardGrip) {
+            return COMP_GRIP;
+        }
+        return null;
+    }
+
+    private View editBarFor(String id) {
+        if (COMP_ANC.equals(id)) {
+            return editBarAnc;
+        }
+        if (COMP_SOUND.equals(id)) {
+            return editBarSound;
+        }
+        if (COMP_GRIP.equals(id)) {
+            return editBarGrip;
+        }
+        return null;
+    }
+
+    private void loadHomeLayout() {
+        SharedPreferences sp = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        List<String> parsed = new ArrayList<>();
+        String orderStr = sp.getString(KEY_HOME_ORDER, "");
+        if (orderStr != null) {
+            for (String s : orderStr.split(",")) {
+                if (isKnownComponent(s) && !parsed.contains(s)) {
+                    parsed.add(s);
+                }
+            }
+        }
+        for (String id : DEFAULT_HOME_ORDER) {
+            if (!parsed.contains(id)) {
+                parsed.add(id);
+            }
+        }
+        homeOrder = parsed;
+        hiddenComponents.clear();
+        String hiddenStr = sp.getString(KEY_HOME_HIDDEN, "");
+        if (hiddenStr != null) {
+            for (String s : hiddenStr.split(",")) {
+                if (isKnownComponent(s)) {
+                    hiddenComponents.add(s);
+                }
+            }
+        }
+    }
+
+    private void persistHomeLayout() {
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+                .putString(KEY_HOME_ORDER, joinStrings(homeOrder))
+                .putString(KEY_HOME_HIDDEN, joinStrings(hiddenComponents))
+                .apply();
+    }
+
+    private static String joinStrings(Iterable<String> items) {
+        StringBuilder sb = new StringBuilder();
+        for (String s : items) {
+            if (sb.length() > 0) {
+                sb.append(',');
+            }
+            sb.append(s);
+        }
+        return sb.toString();
+    }
+
+    /**
+     * 按 homeOrder 把三张控制卡片排进容器。
+     * 注意：被隐藏的卡片必须留在视图树里（仅设为 GONE），不能从容器摘掉，
+     * 否则重启后 onCreate 里 findViewById(chip_eq_* 等卡片子视图) 会返回 null 导致启动闪退。
+     */
+    private void layoutControlContainer() {
+        homeControls.removeAllViews();
+        for (String id : homeOrder) {
+            View card = cardFor(id);
+            if (card == null) {
+                continue;
+            }
+            if (card.getParent() instanceof ViewGroup) {
+                ((ViewGroup) card.getParent()).removeView(card);
+            }
+            boolean hiddenNow = hiddenComponents.contains(id);
+            card.setVisibility(hiddenNow ? View.GONE : View.VISIBLE);
+            View bar = editBarFor(id);
+            if (bar != null) {
+                bar.setVisibility(homeEditing && !hiddenNow ? View.VISIBLE : View.GONE);
+            }
+            homeControls.addView(card);
+        }
+    }
+
+    /** 按当前顺序/显隐刷新可编辑卡片区域。 */
+    private void applyHomeLayout() {
+        layoutControlContainer();
+        if (!homeEditing) {
+            clearDragState();
+        }
+    }
+
+    /** 当前在首页可见的控制卡片（按容器顺序）。 */
+    private List<View> visibleControlCards() {
+        List<View> list = new ArrayList<>();
+        for (int i = 0; i < homeControls.getChildCount(); i++) {
+            View c = homeControls.getChildAt(i);
+            if (c.getVisibility() == View.VISIBLE) {
+                list.add(c);
+            }
+        }
+        return list;
+    }
+
+    /** 把可见卡片的新顺序合并回完整 homeOrder，隐藏组件保持原槽位。 */
+    private List<String> mergeHomeOrder(List<String> visibleNow) {
+        List<String> merged = new ArrayList<>();
+        int k = 0;
+        for (String id : homeOrder) {
+            if (hiddenComponents.contains(id)) {
+                merged.add(id);
+            } else if (k < visibleNow.size()) {
+                merged.add(visibleNow.get(k++));
+            }
+        }
+        for (String id : visibleNow) {
+            if (!merged.contains(id)) {
+                merged.add(id);
+            }
+        }
+        for (String id : DEFAULT_HOME_ORDER) {
+            if (!merged.contains(id)) {
+                merged.add(id);
+            }
+        }
+        return merged;
+    }
+
+    private void renderHomeEditState() {
+        for (View c : cardClickableChildren) {
+            c.setClickable(!homeEditing);
+        }
+        cardAnc.setLongClickable(homeEditing);
+        cardSound.setLongClickable(homeEditing);
+        cardGrip.setLongClickable(homeEditing);
+        tvEditHint.setVisibility(homeEditing ? View.VISIBLE : View.GONE);
+        btnEditHome.setImageResource(homeEditing ? R.drawable.ic_check : R.drawable.ic_edit);
+        btnEditHome.setContentDescription(homeEditing ? "完成编辑" : "编辑首页");
+        renderHiddenComponents();
+    }
+
+    private void renderHiddenComponents() {
+        hiddenList.removeAllViews();
+        if (!homeEditing) {
+            hiddenCard.setVisibility(View.GONE);
+            return;
+        }
+        int count = 0;
+        float density = getResources().getDisplayMetrics().density;
+        for (String id : homeOrder) {
+            if (!hiddenComponents.contains(id)) {
+                continue;
+            }
+            count++;
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, (int) (4 * density), 0, (int) (4 * density));
+            TextView name = new TextView(this);
+            name.setText(homeComponentName(id));
+            name.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
+            name.setTextSize(14);
+            row.addView(name, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            TextView add = new TextView(this);
+            add.setText("添加");
+            add.setBackgroundResource(R.drawable.bg_chip);
+            add.setTextColor(ContextCompat.getColor(this, R.color.accent_text));
+            add.setTextSize(12);
+            add.setGravity(Gravity.CENTER);
+            add.setPadding((int) (14 * density), (int) (6 * density),
+                    (int) (14 * density), (int) (6 * density));
+            add.setClickable(true);
+            add.setOnClickListener(v -> addHomeComponent(id));
+            row.addView(add);
+            hiddenList.addView(row);
+        }
+        hiddenCard.setVisibility(count > 0 ? View.VISIBLE : View.GONE);
+    }
+
+    private void toggleHomeEdit() {
+        if (currentPage != PAGE_MAIN || flashInProgress) {
+            return;
+        }
+        homeEditing = !homeEditing;
+        applyHomeLayout();
+        renderHomeEditState();
+        tvPageTitle.setText(homeEditing ? "编辑首页" : "我的X5s Pro");
+    }
+
+    private void exitHomeEdit() {
+        if (!homeEditing) {
+            return;
+        }
+        homeEditing = false;
+        clearDragState();
+        applyHomeLayout();
+        renderHomeEditState();
+        tvPageTitle.setText("我的X5s Pro");
+    }
+
+    private void clearDragState() {
+        dragCard = null;
+        dragTargetIndex = -1;
+        if (homeControls == null) {
+            return;
+        }
+        for (int i = 0; i < homeControls.getChildCount(); i++) {
+            View c = homeControls.getChildAt(i);
+            c.animate().cancel();
+            c.setTranslationY(0f);
+            c.setTranslationZ(0f);
+            c.setAlpha(1f);
+            c.setScaleX(1f);
+            c.setScaleY(1f);
+        }
+    }
+
+    private void removeHomeComponent(String id) {
+        if (!homeEditing) {
+            return;
+        }
+        if (!hiddenComponents.add(id)) {
+            return;
+        }
+        persistHomeLayout();
+        applyHomeLayout();
+        renderHomeEditState();
+        appendLog("首页移除组件：" + homeComponentName(id));
+    }
+
+    private void addHomeComponent(String id) {
+        if (!hiddenComponents.remove(id)) {
+            return;
+        }
+        persistHomeLayout();
+        applyHomeLayout();
+        renderHomeEditState();
+        appendLog("首页恢复组件：" + homeComponentName(id));
+        // 恢复后补读一次该组件的设置，避免界面一直停在骨架屏
+        readComponentSettings(id, 0);
+    }
+
+    /** 某组件对应的设置查询帧；组件被隐藏时这些帧不再发送。 */
+    private List<byte[]> queriesForComponent(String id) {
+        List<byte[]> list = new ArrayList<>();
+        if (COMP_ANC.equals(id)) {
+            list.add(EarbudCommands.ancQueryFrame());
+        } else if (COMP_SOUND.equals(id)) {
+            list.add(EarbudCommands.eqQueryFrame());
+            list.add(EarbudCommands.ldacQueryFrame());
+            list.add(EarbudCommands.audio3dQueryFrame());
+        } else if (COMP_GRIP.equals(id)) {
+            list.add(EarbudCommands.pinchQueryFrame(EarbudCommands.PINCH_PROP_TWICE_LEFT));
+            list.add(EarbudCommands.pinchQueryFrame(EarbudCommands.PINCH_PROP_TWICE_RIGHT));
+            list.add(EarbudCommands.pinchQueryFrame(EarbudCommands.PINCH_PROP_THREE_LEFT));
+            list.add(EarbudCommands.pinchQueryFrame(EarbudCommands.PINCH_PROP_THREE_RIGHT));
+            list.add(EarbudCommands.holdQueryFrame(EarbudCommands.HOLD_PROP_NORMAL));
+            list.add(EarbudCommands.holdCycleQueryFrame());
+        }
+        return list;
+    }
+
+    private void readComponentSettings(String id, long delayMs) {
+        if (!channel.isConnected() || flashInProgress) {
+            return;
+        }
+        List<byte[]> queries = queriesForComponent(id);
+        android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+        for (int i = 0; i < queries.size(); i++) {
+            final byte[] f = queries.get(i);
+            h.postDelayed(() -> {
+                if (!flashInProgress) {
+                    channel.sendRaw(f);
+                }
+            }, delayMs + i * 350L);
+        }
+    }
+
+    /** 收集卡片内原本可点击的子控件（跳过移除按钮所在的编辑条）。 */
+    private void collectCardClickables(View view) {
+        if (!(view instanceof ViewGroup)) {
+            return;
+        }
+        ViewGroup g = (ViewGroup) view;
+        for (int i = 0; i < g.getChildCount(); i++) {
+            View c = g.getChildAt(i);
+            if (c == editBarAnc || c == editBarSound || c == editBarGrip) {
+                continue;
+            }
+            if (c.isClickable()) {
+                cardClickableChildren.add(c);
+            }
+            collectCardClickables(c);
+        }
+    }
+
+    /** 卡片长按拖拽（编辑模式下按住卡片任意位置）：跟手位移，兄弟卡片实时让位，松手后平滑滑入新槽位。 */
+    private void attachCardDrag(final View card) {
+        card.setOnLongClickListener(v -> {
+            if (!homeEditing || dragCard != null) {
+                return false;
+            }
+            startCardDrag(card);
+            return true;
+        });
+        card.setOnTouchListener((v, ev) -> {
+            if (!homeEditing) {
+                return false;
+            }
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    touchDownRawY = ev.getRawY();
+                    return false; // 交给 View 自己处理长按检测，同时保留 ScrollView 的正常滚动
+                case MotionEvent.ACTION_MOVE:
+                    if (dragCard != card) {
+                        return false;
+                    }
+                    card.setTranslationY(dragStartTransY + ev.getRawY() - dragStartRawY);
+                    int target = dropTargetIndex(card);
+                    if (target != dragTargetIndex) {
+                        dragTargetIndex = target;
+                        animateSiblingsForDrag(card, target);
+                    }
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    if (dragCard != card) {
+                        return false;
+                    }
+                    finishCardDrag(card, ev.getActionMasked() == MotionEvent.ACTION_UP);
+                    return true;
+                default:
+                    return false;
+            }
+        });
+    }
+
+    private void startCardDrag(final View card) {
+        // 清掉上一次拖拽可能残留的动画与位移
+        resetControlsTransforms();
+        float density = getResources().getDisplayMetrics().density;
+        dragCard = card;
+        dragStartRawY = touchDownRawY;
+        dragStartTransY = card.getTranslationY();
+        dragTargetIndex = visibleControlCards().indexOf(card);
+        card.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+        card.animate()
+                .scaleX(1.015f).scaleY(1.015f).alpha(0.96f)
+                .translationZ(10f * density)
+                .setDuration(140)
+                .setInterpolator(new DecelerateInterpolator(1.6f))
+                .start();
+        homeControls.requestDisallowInterceptTouchEvent(true);
+    }
+
+    private void finishCardDrag(final View card, boolean isUp) {
+        List<View> vis = visibleControlCards();
+        int cur = vis.indexOf(card);
+        int target = cur >= 0 ? dropTargetIndex(card) : -1;
+        float visualTop = card.getTop() + card.getTranslationY();
+        dragCard = null;
+        dragTargetIndex = -1;
+        homeControls.requestDisallowInterceptTouchEvent(false);
+        if (isUp && cur >= 0 && target >= 0 && cur != target) {
+            // 先重排再补偿 translationY：从松手时的视觉位置平滑滑入新槽位
+            card.animate().cancel();
+            List<View> sibs = new ArrayList<>();
+            List<Float> sibVisualTops = new ArrayList<>();
+            for (View c : vis) {
+                if (c == card) {
+                    continue;
+                }
+                sibs.add(c);
+                sibVisualTops.add(c.getTop() + c.getTranslationY());
+            }
+            vis.remove(cur);
+            vis.add(Math.min(target, vis.size()), card);
+            List<String> visibleIds = new ArrayList<>();
+            for (View c : vis) {
+                String id = componentForCard(c);
+                if (id != null) {
+                    visibleIds.add(id);
+                }
+            }
+            homeOrder = mergeHomeOrder(visibleIds);
+            layoutControlContainer();
+            relayoutHomeControls();
+            card.setTranslationY(visualTop - card.getTop());
+            card.animate()
+                    .translationY(0f).scaleX(1f).scaleY(1f)
+                    .alpha(1f).translationZ(0f)
+                    .setDuration(200)
+                    .setInterpolator(new DecelerateInterpolator(1.6f))
+                    .start();
+            for (int i = 0; i < sibs.size(); i++) {
+                View c = sibs.get(i);
+                c.animate().cancel();
+                c.setTranslationY(sibVisualTops.get(i) - c.getTop());
+                c.animate()
+                        .translationY(0f)
+                        .setDuration(200)
+                        .setInterpolator(new DecelerateInterpolator(1.6f))
+                        .start();
+            }
+            persistOrderFromContainer();
+        } else {
+            // 回到原位或手势取消：卡片滑回槽位，兄弟卡片也复位
+            card.animate()
+                    .translationY(0f).scaleX(1f).scaleY(1f)
+                    .alpha(1f).translationZ(0f)
+                    .setDuration(180)
+                    .setInterpolator(new DecelerateInterpolator(1.6f))
+                    .start();
+            for (int i = 0; i < homeControls.getChildCount(); i++) {
+                View c = homeControls.getChildAt(i);
+                if (c == card) {
+                    continue;
+                }
+                c.animate().cancel();
+                c.animate()
+                        .translationY(0f)
+                        .setDuration(180)
+                        .setInterpolator(new DecelerateInterpolator(1.6f))
+                        .start();
+            }
+        }
+    }
+
+    private void resetControlsTransforms() {
+        if (homeControls == null) {
+            return;
+        }
+        for (int i = 0; i < homeControls.getChildCount(); i++) {
+            View c = homeControls.getChildAt(i);
+            c.animate().cancel();
+            c.setTranslationY(0f);
+            c.setTranslationZ(0f);
+            c.setAlpha(1f);
+            c.setScaleX(1f);
+            c.setScaleY(1f);
+        }
+    }
+
+    /** 拖动过程中，让被跨过的兄弟卡片平滑让出 / 收回一个卡位（只统计可见卡片）。 */
+    private void animateSiblingsForDrag(View card, int target) {
+        List<View> vis = visibleControlCards();
+        int cur = vis.indexOf(card);
+        if (cur < 0) {
+            return;
+        }
+        float gap = 12f * getResources().getDisplayMetrics().density;
+        float step = card.getHeight() + gap;
+        for (int j = 0; j < vis.size(); j++) {
+            View c = vis.get(j);
+            if (c == card) {
+                continue;
+            }
+            float shift = 0f;
+            if (target > cur) {
+                // 卡片向下拖：原本在 (cur, target] 之间的卡片上移让位
+                if (j > cur && j <= target) {
+                    shift = -step;
+                }
+            } else if (target < cur) {
+                // 卡片向上拖：原本在 [target, cur) 之间的卡片下移让位
+                if (j >= target && j < cur) {
+                    shift = step;
+                }
+            }
+            if (c.getTranslationY() == shift) {
+                continue;
+            }
+            c.animate().cancel();
+            c.animate()
+                    .translationY(shift)
+                    .setDuration(180)
+                    .setInterpolator(new DecelerateInterpolator(1.6f))
+                    .start();
+        }
+    }
+
+    /** 重排后同步跑一次测量布局，让 getTop() 立刻反映新槽位（不触发闪烁）。 */
+    private void relayoutHomeControls() {
+        int width = homeControls.getWidth();
+        if (width <= 0) {
+            return;
+        }
+        homeControls.measure(
+                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        homeControls.layout(homeControls.getLeft(), homeControls.getTop(),
+                homeControls.getRight(), homeControls.getTop() + homeControls.getMeasuredHeight());
+    }
+
+    private int dropTargetIndex(View card) {
+        float center = card.getTop() + card.getHeight() / 2f + card.getTranslationY();
+        int target = 0;
+        for (int i = 0; i < homeControls.getChildCount(); i++) {
+            View c = homeControls.getChildAt(i);
+            if (c == card || c.getVisibility() != View.VISIBLE) {
+                continue;
+            }
+            float cc = c.getTop() + c.getHeight() / 2f;
+            if (center > cc) {
+                target++;
+            }
+        }
+        return target;
+    }
+
+    /** 拖动后把容器里实际可见卡片的顺序合并回完整顺序（隐藏组件保持原槽位）。 */
+    private void persistOrderFromContainer() {
+        List<String> visibleNow = new ArrayList<>();
+        for (View c : visibleControlCards()) {
+            String id = componentForCard(c);
+            if (id != null) {
+                visibleNow.add(id);
+            }
+        }
+        homeOrder = mergeHomeOrder(visibleNow);
+        persistHomeLayout();
+        StringBuilder sb = new StringBuilder();
+        for (String id : homeOrder) {
+            if (hiddenComponents.contains(id)) {
+                continue;
+            }
+            if (sb.length() > 0) {
+                sb.append(" → ");
+            }
+            sb.append(homeComponentName(id));
+        }
+        appendLog("首页组件顺序：" + sb);
     }
 
     // ------------------------------------------------------------ 生命周期
