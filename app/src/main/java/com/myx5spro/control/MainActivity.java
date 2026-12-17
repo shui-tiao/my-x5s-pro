@@ -381,6 +381,7 @@ public class MainActivity extends AppCompatActivity {
         tvBannerTitle = findViewById(R.id.tv_banner_title);
         tvBannerSub = findViewById(R.id.tv_banner_sub);
         tvBannerCodec = findViewById(R.id.tv_banner_codec);
+        tvBannerCodec.setOnClickListener(v -> openCodecSettings());
         btnConnect = findViewById(R.id.btn_connect);
         btnConnect.setOnClickListener(v -> pickDevice());
 
@@ -1218,7 +1219,93 @@ public class MainActivity extends AppCompatActivity {
         }
         tvBannerCodec.setText(label);
         tvBannerCodec.setTextColor(ContextCompat.getColor(this, R.color.accent_text));
+        tvBannerCodec.setContentDescription(label + "，点击打开系统编码设置");
         tvBannerCodec.setVisibility(View.VISIBLE);
+    }
+
+    /**
+     * 点击编解码器标签：跳到系统「开发者选项」并定位到「蓝牙音频编解码器」条目。
+     * 与 Shizuku 跳转无线调试相同，用 :settings:fragment_args_key 指定偏好项 key
+     * 并带 NEW_TASK | CLEAR_TASK 让设置页以新任务启动，系统会自动滚动高亮该条目。
+     */
+    private void openCodecSettings() {
+        try {
+            Intent dev = new Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS);
+            String key = resolveCodecPreferenceKey(dev);
+            if (key != null) {
+                dev.putExtra(":settings:fragment_args_key", key);
+            }
+            dev.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+            appendLog("[编解码] 打开开发者选项，定位 key=" + key);
+            startActivity(dev);
+        } catch (Exception e) {
+            Toast.makeText(this, "无法打开开发者选项", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /** 从系统设置 APK 的开发者选项布局里找出「蓝牙音频编解码器」偏好项的真实 key。 */
+    private String resolveCodecPreferenceKey(Intent devIntent) {
+        String pkg = null;
+        try {
+            android.content.pm.ResolveInfo ri = getPackageManager()
+                    .resolveActivity(devIntent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);
+            if (ri != null && ri.activityInfo != null) {
+                pkg = ri.activityInfo.packageName;
+            }
+        } catch (Exception ignored) {
+        }
+        java.util.LinkedHashSet<String> found = new java.util.LinkedHashSet<>();
+        if (pkg != null) {
+            try {
+                android.content.res.Resources res = getPackageManager().getResourcesForApplication(pkg);
+                String[] xmlNames = {"development_settings", "development_settings_audio_codec"};
+                for (String name : xmlNames) {
+                    int id = res.getIdentifier(name, "xml", pkg);
+                    if (id == 0) {
+                        continue;
+                    }
+                    try (android.content.res.XmlResourceParser xp = res.getXml(id)) {
+                        int ev;
+                        while ((ev = xp.next()) != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+                            if (ev != org.xmlpull.v1.XmlPullParser.START_TAG) {
+                                continue;
+                            }
+                            for (int i = 0; i < xp.getAttributeCount(); i++) {
+                                if ("key".equals(xp.getAttributeName(i))) {
+                                    String v = xp.getAttributeValue(i);
+                                    if (v != null && v.contains("codec")) {
+                                        found.add(v);
+                                    }
+                                }
+                            }
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        // 先按 AOSP 各版本已知 key 的顺序选，找不到再从扫描到的含 codec 的 key 里挑一个
+        String[] official = Build.VERSION.SDK_INT >= 35
+                ? new String[]{"bluetooth_audio_codec_settings_list", "bluetooth_audio_codec_settings"}
+                : new String[]{"bluetooth_audio_codec_settings", "bluetooth_audio_codec_settings_list"};
+        for (String k : official) {
+            if (found.contains(k)) {
+                return k;
+            }
+        }
+        for (String k : found) {
+            String lower = k.toLowerCase(java.util.Locale.US);
+            if (lower.contains("sample") || lower.contains("bit") || lower.contains("channel")
+                    || lower.contains("quality") || lower.contains("offload") || lower.contains("hd_audio")
+                    || lower.contains("avrcp") || lower.contains("map") || lower.contains("disable")) {
+                continue;
+            }
+            if (lower.contains("audio") || lower.contains("a2dp") || lower.contains("codec_type")) {
+                return k;
+            }
+        }
+        return official[0];
     }
 
     // ------------------------------------------------------------ 通信
