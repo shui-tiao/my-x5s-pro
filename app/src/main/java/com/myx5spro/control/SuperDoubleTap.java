@@ -38,6 +38,7 @@ public final class SuperDoubleTap {
     private static final String KEY_ACTION_LOCKED = "super_double_tap_action_locked";
     private static final String KEY_OPEN_APP_PACKAGE = "super_double_tap_open_app_package";
     private static final String KEY_OPEN_APP_ACTIVITY = "super_double_tap_open_app_activity";
+    private static final String KEY_OPEN_APP_TARGET = "super_double_tap_open_app_target";
     private static final String KEY_LAST_ADDRESS = "last_device_address";
     private static final String KEY_LAST_LDAC = "last_ldac_on";
 
@@ -123,18 +124,33 @@ public final class SuperDoubleTap {
         return "调高音量";
     }
 
-    public static String getOpenAppPackage(Context ctx) {
-        return prefs(ctx).getString(KEY_OPEN_APP_PACKAGE, "");
+    /** 读取统一的目标字符串（包名或完整活动类名）；兼容旧版分开保存的包名 + 活动名。 */
+    public static String getOpenAppTarget(Context ctx) {
+        SharedPreferences sp = prefs(ctx);
+        String target = sp.getString(KEY_OPEN_APP_TARGET, null);
+        if (target != null) {
+            return target;
+        }
+        String pkg = sp.getString(KEY_OPEN_APP_PACKAGE, "").trim();
+        String act = sp.getString(KEY_OPEN_APP_ACTIVITY, "").trim();
+        if (pkg.isEmpty()) {
+            return "";
+        }
+        if (act.isEmpty()) {
+            return pkg;
+        }
+        if (act.startsWith(".")) {
+            return pkg + act;
+        }
+        if (act.startsWith(pkg + ".")) {
+            return act;
+        }
+        return pkg + "/" + act;
     }
 
-    public static String getOpenAppActivity(Context ctx) {
-        return prefs(ctx).getString(KEY_OPEN_APP_ACTIVITY, "");
-    }
-
-    public static void setOpenAppTarget(Context ctx, String pkg, String activity) {
+    public static void setOpenAppTarget(Context ctx, String target) {
         prefs(ctx).edit()
-                .putString(KEY_OPEN_APP_PACKAGE, pkg == null ? "" : pkg)
-                .putString(KEY_OPEN_APP_ACTIVITY, activity == null ? "" : activity)
+                .putString(KEY_OPEN_APP_TARGET, target == null ? "" : target.trim())
                 .apply();
     }
 
@@ -272,41 +288,70 @@ public final class SuperDoubleTap {
         }
     }
 
-    /** 启动用户在超级双击设置里填写的应用（活动名为空时打开默认入口）。 */
+    private static boolean isPackageInstalled(PackageManager pm, String pkg) {
+        try {
+            pm.getPackageInfo(pkg, 0);
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * 启动用户在超级双击设置里填写的目标：
+     * 可以只填包名（打开应用默认入口），也可以填完整活动类名（自动向前匹配已安装的包名）。
+     * 也兼容「包名/活动名」写法。
+     */
     private static boolean launchConfiguredApp(Context ctx) {
-        String pkg = getOpenAppPackage(ctx).trim();
-        String act = getOpenAppActivity(ctx).trim();
-        if (pkg.contains("/")) {
-            String[] parts = pkg.split("/", 2);
+        String target = getOpenAppTarget(ctx).trim();
+        if (target.isEmpty()) {
+            toast(ctx, "超级双击：请先在设置中填写应用包名或活动名");
+            return false;
+        }
+        PackageManager pm = ctx.getPackageManager();
+        String pkg = null;
+        String cls = null;
+        if (target.contains("/")) {
+            String[] parts = target.split("/", 2);
             pkg = parts[0].trim();
-            if (act.isEmpty() && parts.length > 1) {
-                act = parts[1].trim();
+            String a = parts.length > 1 ? parts[1].trim() : "";
+            if (!a.isEmpty()) {
+                if (a.startsWith(".")) {
+                    cls = pkg + a;
+                } else if (!a.contains(".")) {
+                    cls = pkg + "." + a;
+                } else {
+                    cls = a;
+                }
+            }
+        } else if (isPackageInstalled(pm, target)) {
+            pkg = target;
+        } else {
+            // 完整活动类名：从右往左找最长前缀，若它是已安装应用的包名，则后半段就是活动类名
+            int dot = target.lastIndexOf('.');
+            while (dot > 0) {
+                String candidate = target.substring(0, dot);
+                if (isPackageInstalled(pm, candidate)) {
+                    pkg = candidate;
+                    cls = target;
+                    break;
+                }
+                dot = target.lastIndexOf('.', dot - 1);
             }
         }
-        if (act.contains("/")) {
-            String[] parts = act.split("/", 2);
-            if (pkg.isEmpty()) {
-                pkg = parts[0].trim();
-            }
-            act = parts.length > 1 ? parts[1].trim() : "";
-        }
-        if (pkg.isEmpty()) {
-            toast(ctx, "超级双击：请先在设置中填写应用包名");
+        if (pkg == null || pkg.isEmpty()) {
+            toast(ctx, "超级双击：找不到应用或活动 " + target);
             return false;
         }
         try {
             Intent intent;
-            if (act.isEmpty()) {
-                intent = ctx.getPackageManager().getLaunchIntentForPackage(pkg);
+            if (cls == null) {
+                intent = pm.getLaunchIntentForPackage(pkg);
                 if (intent == null) {
-                    toast(ctx, "超级双击：找不到应用 " + pkg);
+                    toast(ctx, "超级双击：找不到应用 " + pkg + " 的启动入口");
                     return false;
                 }
             } else {
-                String cls = act.startsWith(".") ? pkg + act : act;
-                if (!cls.contains(".")) {
-                    cls = pkg + "." + cls;
-                }
                 intent = new Intent();
                 intent.setComponent(new ComponentName(pkg, cls));
             }
@@ -314,7 +359,7 @@ public final class SuperDoubleTap {
             ctx.startActivity(intent);
             return true;
         } catch (Exception e) {
-            toast(ctx, "超级双击：无法打开应用，请检查包名或活动名");
+            toast(ctx, "超级双击：无法打开，请检查包名或活动名");
             return false;
         }
     }

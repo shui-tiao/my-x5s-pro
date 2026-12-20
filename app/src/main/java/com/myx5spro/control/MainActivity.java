@@ -108,8 +108,7 @@ public class MainActivity extends AppCompatActivity {
     private TextView chipSuperLockedVolumeDown;
     private TextView chipSuperLockedToggleLdac;
     private View llSuperOpenAppConfig;
-    private EditText etSuperAppPackage;
-    private EditText etSuperAppActivity;
+    private EditText etSuperAppTarget;
     private TextView tvPageTitle;
     private ImageView btnBack;
 
@@ -610,8 +609,7 @@ public class MainActivity extends AppCompatActivity {
         chipSuperLockedVolumeDown = findViewById(R.id.chip_super_locked_volume_down);
         chipSuperLockedToggleLdac = findViewById(R.id.chip_super_locked_toggle_ldac);
         llSuperOpenAppConfig = findViewById(R.id.ll_super_open_app_config);
-        etSuperAppPackage = findViewById(R.id.et_super_app_package);
-        etSuperAppActivity = findViewById(R.id.et_super_app_activity);
+        etSuperAppTarget = findViewById(R.id.et_super_app_target);
         findViewById(R.id.row_super_double_tap_entry).setOnClickListener(
                 v -> showPage(PAGE_SUPER_DOUBLE_TAP));
         tvSuperToggle.setOnClickListener(v -> onSuperToggleClicked());
@@ -4078,9 +4076,8 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void initSuperAppInputs() {
-        etSuperAppPackage.setText(SuperDoubleTap.getOpenAppPackage(this));
-        etSuperAppActivity.setText(SuperDoubleTap.getOpenAppActivity(this));
-        android.text.TextWatcher watcher = new android.text.TextWatcher() {
+        etSuperAppTarget.setText(SuperDoubleTap.getOpenAppTarget(this));
+        etSuperAppTarget.addTextChangedListener(new android.text.TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {
             }
@@ -4092,12 +4089,9 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void afterTextChanged(android.text.Editable s) {
                 SuperDoubleTap.setOpenAppTarget(MainActivity.this,
-                        etSuperAppPackage.getText().toString().trim(),
-                        etSuperAppActivity.getText().toString().trim());
+                        etSuperAppTarget.getText().toString().trim());
             }
-        };
-        etSuperAppPackage.addTextChangedListener(watcher);
-        etSuperAppActivity.addTextChangedListener(watcher);
+        });
     }
 
     private void selectSuperAction(boolean locked, String action) {

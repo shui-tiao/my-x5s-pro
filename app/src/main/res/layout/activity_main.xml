@@ -1943,20 +1943,10 @@
                         android:visibility="gone">
 
                         <EditText
-                            android:id="@+id/et_super_app_package"
+                            android:id="@+id/et_super_app_target"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:hint="应用包名，如 com.tencent.mm"
-                            android:inputType="textNoSuggestions"
-                            android:singleLine="true"
-                            android:textSize="13sp" />
-
-                        <EditText
-                            android:id="@+id/et_super_app_activity"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="6dp"
-                            android:hint="活动名（可选），如 .ui.LauncherUI"
+                            android:hint="包名或活动名，如 com.tencent.qqmusic"
                             android:inputType="textNoSuggestions"
                             android:singleLine="true"
                             android:textSize="13sp" />
@@ -1966,7 +1956,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="4dp"
-                            android:text="包名必填；活动名留空时打开应用默认入口。仅解锁状态可执行。" />
+                            android:text="填包名打开默认入口；填完整活动名（如 com.tencent.qqmusic.activity.RecognizerShortCut）直接打开该页面。仅解锁状态可执行。" />
                     </LinearLayout>
 
                     <TextView
