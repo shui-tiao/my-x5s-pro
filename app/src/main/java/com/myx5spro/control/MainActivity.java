@@ -83,6 +83,7 @@ public class MainActivity extends AppCompatActivity {
     private static final int PAGE_DEV = 2;
     private static final int PAGE_FLASH = 3;
     private static final int PAGE_LOG = 4;
+    private static final int PAGE_SUPER_DOUBLE_TAP = 5;
     private int currentPage = PAGE_MAIN;
 
     private final EarbudState state = new EarbudState();
@@ -94,6 +95,13 @@ public class MainActivity extends AppCompatActivity {
     private View pageDev;
     private View pageFlash;
     private View pageLog;
+    private View pageSuperDoubleTap;
+    private TextView tvSuperToggle;
+    private TextView tvSuperAssistantStatus;
+    private TextView btnSuperAssistantSettings;
+    private TextView chipSuperVolumeUp;
+    private TextView chipSuperVolumeDown;
+    private TextView chipSuperToggleLdac;
     private TextView tvPageTitle;
     private ImageView btnBack;
 
@@ -299,6 +307,13 @@ public class MainActivity extends AppCompatActivity {
     private static final int ICON_DEFAULT_INDEX = 0;
     /** 切换 LDAC 前是否在播放音乐；重连成功后按设置决定是否发送播放键。 */
     private boolean resumePlaybackPending;
+    /** 超级双击请求的 LDAC 切换：等连接握手完成后下发。 */
+    private boolean superDoubleTapPendingLdac;
+    private static java.lang.ref.WeakReference<MainActivity> activeInstance;
+
+    static MainActivity getActiveInstance() {
+        return activeInstance == null ? null : activeInstance.get();
+    }
     private boolean autoResumePlayback;
     private View rowAutoResume;
     private TextView tvAutoResumeState;
@@ -351,6 +366,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        activeInstance = new java.lang.ref.WeakReference<>(this);
         // 在加载布局前应用已保存的主题，避免启动瞬间闪一下错误的配色
         themeMode = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                 .getInt(KEY_THEME_MODE, THEME_SYSTEM);
@@ -367,7 +383,8 @@ public class MainActivity extends AppCompatActivity {
         pageDev = findViewById(R.id.page_dev);
         tvPageTitle = findViewById(R.id.tv_page_title);
         btnBack = findViewById(R.id.btn_back);
-        btnBack.setOnClickListener(v -> showPage(currentPage == PAGE_LOG ? PAGE_DEV : PAGE_MAIN));
+        btnBack.setOnClickListener(v -> showPage(
+                (currentPage == PAGE_LOG || currentPage == PAGE_SUPER_DOUBLE_TAP) ? PAGE_DEV : PAGE_MAIN));
         findViewById(R.id.btn_settings).setOnClickListener(v -> showPage(PAGE_SETTINGS));
         findViewById(R.id.btn_dev).setOnClickListener(v -> showPage(PAGE_DEV));
         findViewById(R.id.btn_refresh).setOnClickListener(v -> refresh());
@@ -570,6 +587,24 @@ public class MainActivity extends AppCompatActivity {
             tvLog.setText("");
         });
 
+        // ---- 超级双击（测试版）----
+        SuperDoubleTap.syncComponents(this);
+        pageSuperDoubleTap = findViewById(R.id.page_super_double_tap);
+        tvSuperToggle = findViewById(R.id.tv_super_toggle);
+        tvSuperAssistantStatus = findViewById(R.id.tv_super_assistant_status);
+        btnSuperAssistantSettings = findViewById(R.id.btn_super_assistant_settings);
+        chipSuperVolumeUp = findViewById(R.id.chip_super_volume_up);
+        chipSuperVolumeDown = findViewById(R.id.chip_super_volume_down);
+        chipSuperToggleLdac = findViewById(R.id.chip_super_toggle_ldac);
+        findViewById(R.id.row_super_double_tap_entry).setOnClickListener(
+                v -> showPage(PAGE_SUPER_DOUBLE_TAP));
+        tvSuperToggle.setOnClickListener(v -> onSuperToggleClicked());
+        btnSuperAssistantSettings.setOnClickListener(v -> openDefaultAssistantSettings());
+        chipSuperVolumeUp.setOnClickListener(v -> selectSuperAction(SuperDoubleTap.ACTION_VOLUME_UP));
+        chipSuperVolumeDown.setOnClickListener(v -> selectSuperAction(SuperDoubleTap.ACTION_VOLUME_DOWN));
+        chipSuperToggleLdac.setOnClickListener(v -> selectSuperAction(SuperDoubleTap.ACTION_TOGGLE_LDAC));
+        renderSuperDoubleTapPage();
+
         channel.setListener(new SppChannel.Listener() {
             @Override
             public void onConnected(String deviceName) {
@@ -601,6 +636,19 @@ public class MainActivity extends AppCompatActivity {
                             setAnc(mode);
                             Toast.makeText(MainActivity.this,
                                     "正在切换为" + ancModeName(mode), Toast.LENGTH_SHORT).show();
+                        }
+                    }, 1800);
+                }
+                // 超级双击请求的 LDAC 切换：等握手与设置回读完成后再下发
+                if (superDoubleTapPendingLdac) {
+                    superDoubleTapPendingLdac = false;
+                    mainHandler.postDelayed(() -> {
+                        if (channel.isConnected()) {
+                            int cur = state.ldacOn >= 0 ? state.ldacOn : SuperDoubleTap.lastLdac(MainActivity.this);
+                            appendLog("[超级双击] 连接完成，切换 LDAC → " + (cur != EarbudCommands.SWITCH_ON ? "开" : "关"));
+                            setLdac(cur != EarbudCommands.SWITCH_ON);
+                        } else {
+                            Toast.makeText(MainActivity.this, "超级双击：耳机未连接，LDAC 未切换", Toast.LENGTH_SHORT).show();
                         }
                     }, 1800);
                 }
@@ -686,13 +734,18 @@ public class MainActivity extends AppCompatActivity {
         pageDev.setVisibility(page == PAGE_DEV ? View.VISIBLE : View.GONE);
         pageFlash.setVisibility(page == PAGE_FLASH ? View.VISIBLE : View.GONE);
         pageLog.setVisibility(page == PAGE_LOG ? View.VISIBLE : View.GONE);
+        pageSuperDoubleTap.setVisibility(page == PAGE_SUPER_DOUBLE_TAP ? View.VISIBLE : View.GONE);
         btnBack.setVisibility(page == PAGE_MAIN ? View.GONE : View.VISIBLE);
         btnEditHome.setVisibility(page == PAGE_MAIN ? View.VISIBLE : View.GONE);
         tvPageTitle.setText(page == PAGE_SETTINGS ? "设置与关于"
                 : page == PAGE_DEV ? "开发者选项"
                 : page == PAGE_FLASH ? "固件刷机"
                 : page == PAGE_LOG ? "运行日志"
+                : page == PAGE_SUPER_DOUBLE_TAP ? "超级双击"
                 : homeEditing ? "编辑首页" : "我的X5s Pro");
+        if (page == PAGE_SUPER_DOUBLE_TAP) {
+            renderSuperDoubleTapPage();
+        }
         if (page == PAGE_LOG) {
             tvLog.setText(logBuf.toString());
             logScroll.post(() -> logScroll.fullScroll(View.FOCUS_DOWN));
@@ -717,7 +770,7 @@ public class MainActivity extends AppCompatActivity {
             exitHomeEdit();
             return;
         }
-        if (currentPage == PAGE_LOG) {
+        if (currentPage == PAGE_LOG || currentPage == PAGE_SUPER_DOUBLE_TAP) {
             showPage(PAGE_DEV);
         } else if (currentPage != PAGE_MAIN) {
             showPage(PAGE_MAIN);
@@ -1361,6 +1414,7 @@ public class MainActivity extends AppCompatActivity {
             } else if (prop.serviceIndex == EarbudCommands.AUDIO_SERVICE_INDEX
                     && prop.propertyIndex == EarbudCommands.LDAC_PROPERTY_INDEX) {
                 state.ldacOn = prop.value;
+                SuperDoubleTap.cacheLdac(this, prop.value);
                 diag.append("LDAC=").append(prop.value == EarbudCommands.SWITCH_ON ? "开" : "关").append('\n');
             } else if (prop.serviceIndex == EarbudCommands.AUDIO_SERVICE_INDEX
                     && prop.propertyIndex == EarbudCommands.AUDIO3D_PROPERTY_INDEX) {
@@ -1541,6 +1595,7 @@ public class MainActivity extends AppCompatActivity {
         }
         channel.sendRaw(EarbudCommands.ldacSetFrame(on));
         state.ldacOn = on ? EarbudCommands.SWITCH_ON : EarbudCommands.SWITCH_OFF;
+        SuperDoubleTap.cacheLdac(this, state.ldacOn);
         if (on) {
             // 耳机侧开 LDAC 会自动关掉空间音频，界面同步，避免显示过期状态
             state.audio3d = EarbudCommands.SWITCH_OFF;
@@ -2205,7 +2260,7 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         showChoice("轻捏两下 · " + (left ? "左耳" : "右耳"),
-                new CharSequence[]{"下一首", "唤醒语音助手", "无操作"},
+                new CharSequence[]{"下一首", pinchTwiceLabel(EarbudCommands.PINCH_TWICE_VOICE), "无操作"},
                 new int[]{EarbudCommands.PINCH_TWICE_NEXT,
                         EarbudCommands.PINCH_TWICE_VOICE,
                         EarbudCommands.PINCH_NONE},
@@ -3122,9 +3177,9 @@ public class MainActivity extends AppCompatActivity {
 
         // 快捷操作（芯片文本 = 当前设置，未读取显示骨架屏）
         renderSetting(chipTwiceL, state.pinchTwiceL < 0,
-                EarbudState.pinchTwiceText(state.pinchTwiceL), SKELETON_RADIUS_CHIP_DP);
+                pinchTwiceLabel(state.pinchTwiceL), SKELETON_RADIUS_CHIP_DP);
         renderSetting(chipTwiceR, state.pinchTwiceR < 0,
-                EarbudState.pinchTwiceText(state.pinchTwiceR), SKELETON_RADIUS_CHIP_DP);
+                pinchTwiceLabel(state.pinchTwiceR), SKELETON_RADIUS_CHIP_DP);
         renderSetting(chipThreeL, state.pinchThreeL < 0,
                 EarbudState.pinchThreeText(state.pinchThreeL), SKELETON_RADIUS_CHIP_DP);
         renderSetting(chipThreeR, state.pinchThreeR < 0,
@@ -3903,6 +3958,133 @@ public class MainActivity extends AppCompatActivity {
         appendLog("首页组件顺序：" + sb);
     }
 
+    // ------------------------------------------------------------ 超级双击（测试版）
+
+    private String pinchTwiceLabel(int v) {
+        if (v == EarbudCommands.PINCH_TWICE_VOICE && SuperDoubleTap.isEnabled(this)) {
+            return "超级双击";
+        }
+        return EarbudState.pinchTwiceText(v);
+    }
+
+    /** 主界面在后台/前台时，直接复用现有 SPP 连接执行 LDAC 切换。 */
+    void handleSuperDoubleTapLdac() {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        if (flashInProgress) {
+            Toast.makeText(this, "刷写进行中，无法切换 LDAC", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (channel.isConnected()) {
+            if (homeEditing) {
+                exitHomeEdit();
+            }
+            int cur = state.ldacOn >= 0 ? state.ldacOn : SuperDoubleTap.lastLdac(MainActivity.this);
+            boolean on = cur != EarbudCommands.SWITCH_ON;
+            appendLog("[超级双击] 切换 LDAC → " + (on ? "开" : "关"));
+            setLdac(on);
+        } else {
+            BluetoothDevice d = target != null ? target : rememberedDevice();
+            if (d == null) {
+                Toast.makeText(this, "超级双击：请先打开应用连接耳机", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            superDoubleTapPendingLdac = true;
+            appendLog("[超级双击] 尚未连接，等待连接后切换 LDAC");
+            startConnect(d);
+        }
+    }
+
+    private void onSuperToggleClicked() {
+        if (!SuperDoubleTap.isEnabled(this)) {
+            SuperDoubleTap.setEnabled(this, true);
+            appendLog("[超级双击] 已开启");
+            renderSuperDoubleTapPage();
+            updateUi();
+            if (!SuperDoubleTap.isDefaultAssistant(this)) {
+                new AlertDialog.Builder(this)
+                        .setTitle("已开启超级双击")
+                        .setMessage("还需要把「我的X5s Pro」设为系统默认语音助手：\n"
+                                + "在系统设置中选择本应用（常见路径：设置 → 应用 → 默认应用 → 数字助理 / 默认语音助手），"
+                                + "并把耳机双击手势设为「语音助手」。")
+                        .setPositiveButton("去设置", (d, w) -> openDefaultAssistantSettings())
+                        .setNegativeButton("稍后", null)
+                        .show();
+            }
+        } else {
+            if (SuperDoubleTap.isDefaultAssistant(this)) {
+                new AlertDialog.Builder(this)
+                        .setTitle("关闭超级双击？")
+                        .setMessage("当前「我的X5s Pro」正被设为默认语音助手。关闭后将不再响应耳机双击，"
+                                + "建议之后到系统设置把默认语音助手改回系统助手。")
+                        .setPositiveButton("关闭", (d, w) -> disableSuperDoubleTap())
+                        .setNegativeButton("取消", null)
+                        .show();
+            } else {
+                disableSuperDoubleTap();
+            }
+        }
+    }
+
+    private void disableSuperDoubleTap() {
+        boolean wasDefault = SuperDoubleTap.isDefaultAssistant(this);
+        SuperDoubleTap.setEnabled(this, false);
+        appendLog("[超级双击] 已关闭");
+        renderSuperDoubleTapPage();
+        updateUi();
+        if (wasDefault) {
+            Toast.makeText(this, "已关闭超级双击；请到系统设置把默认语音助手改回系统助手",
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void selectSuperAction(String action) {
+        SuperDoubleTap.setAction(this, action);
+        appendLog("[超级双击] 双击执行：" + SuperDoubleTap.actionLabel(action));
+        renderSuperDoubleTapPage();
+    }
+
+    private void renderSuperDoubleTapPage() {
+        if (tvSuperToggle == null) {
+            return;
+        }
+        boolean enabled = SuperDoubleTap.isEnabled(this);
+        tvSuperToggle.setText(enabled ? "已开启" : "已关闭");
+        tvSuperToggle.setSelected(enabled);
+        if (enabled) {
+            boolean def = SuperDoubleTap.isDefaultAssistant(this);
+            tvSuperAssistantStatus.setText(def
+                    ? "当前默认语音助手：我的X5s Pro（已生效）"
+                    : "当前默认语音助手：未选择本应用 —— 点击下方按钮选择「我的X5s Pro」");
+        } else {
+            tvSuperAssistantStatus.setText("当前默认语音助手：超级双击已关闭");
+        }
+        btnSuperAssistantSettings.setVisibility(enabled ? View.VISIBLE : View.GONE);
+        String action = SuperDoubleTap.getAction(this);
+        chipSuperVolumeUp.setSelected(SuperDoubleTap.ACTION_VOLUME_UP.equals(action));
+        chipSuperVolumeDown.setSelected(SuperDoubleTap.ACTION_VOLUME_DOWN.equals(action));
+        chipSuperToggleLdac.setSelected(SuperDoubleTap.ACTION_TOGGLE_LDAC.equals(action));
+    }
+
+    private void openDefaultAssistantSettings() {
+        try {
+            startActivity(new Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS));
+            return;
+        } catch (Exception ignored) {
+        }
+        try {
+            startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS));
+            return;
+        } catch (Exception ignored) {
+        }
+        try {
+            startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS));
+        } catch (Exception e) {
+            Toast.makeText(this, "无法打开系统设置", Toast.LENGTH_SHORT).show();
+        }
+    }
+
     // ------------------------------------------------------------ 生命周期
 
     @Override
@@ -3921,6 +4103,7 @@ public class MainActivity extends AppCompatActivity {
         super.onResume();
         inForeground = true;
         ensureShortcutsPublished();
+        renderSuperDoubleTapPage();
         // 首次进入由 onCreate 负责连接；之后每次从后台回到前台都自动重连/刷新，
         // 省掉手动点「刷新状态」（官方 APP 常会抢占 SPP 导致回来时连接已断）。
         if (firstResume) {
@@ -3955,6 +4138,9 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (activeInstance != null && activeInstance.get() == this) {
+            activeInstance = null;
+        }
         mainHandler.removeCallbacks(reconnectTask);
         mainHandler.removeCallbacks(pendingAncTimeout);
         if (flashCountdown != null) {

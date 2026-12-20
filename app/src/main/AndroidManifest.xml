@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
     <!-- 刷写固件期间保持 CPU 唤醒：息屏/后台时 SPP 读写线程不能被挂起 -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 超级双击：调整媒体音量 -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
     <uses-feature android:name="android.hardware.bluetooth" android:required="true" />
 
@@ -25,6 +27,26 @@
             android:screenOrientation="portrait"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard">
         </activity>
+
+        <!-- 超级双击（测试版）：仅在总开关打开时启用，向系统声明为默认语音助手候选 -->
+        <service
+            android:name=".SuperDoubleTapVoiceService"
+            android:enabled="false"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionService" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".SuperDoubleTapSessionService"
+            android:enabled="false"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionSessionService" />
+            </intent-filter>
+        </service>
 
         <!-- 桌面图标别名：同一入口，四种配色，由设置页切换启用状态 -->
         <activity-alias

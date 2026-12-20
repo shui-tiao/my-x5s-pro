@@ -1428,6 +1428,52 @@
                     </LinearLayout>
                 </LinearLayout>
 
+                <!-- 超级双击入口（测试版） -->
+                <LinearLayout
+                    android:id="@+id/row_super_double_tap_entry"
+                    style="@style/Widget_Earbuds_Card"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                style="@style/Widget_Earbuds_RowTitle"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="超级双击" />
+
+                            <TextView
+                                style="@style/Widget_Earbuds_RowSub"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="耳机双击触发音量调节 / 切换 LDAC（测试版）" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="›"
+                            android:textColor="@color/text_tertiary"
+                            android:textSize="22sp" />
+                    </LinearLayout>
+                </LinearLayout>
+
                 <!-- 设备信息（从设置页移入：属于诊断信息，放开发者选项更合适） -->
                 <LinearLayout
                     style="@style/Widget_Earbuds_Card"
@@ -1732,6 +1778,174 @@
                     android:lineSpacingMultiplier="1.25" />
             </ScrollView>
         </LinearLayout>
+
+        <!-- ===================== 超级双击设置页（测试版） ===================== -->
+        <ScrollView
+            android:id="@+id/page_super_double_tap"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:fillViewport="true"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingLeft="16dp"
+                android:paddingRight="16dp"
+                android:paddingBottom="24dp">
+
+                <LinearLayout
+                    style="@style/Widget_Earbuds_Card"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                style="@style/Widget_Earbuds_CardTitle"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="超级双击" />
+
+                            <TextView
+                                style="@style/Widget_Earbuds_RowSub"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:text="开启后应用会向系统声明为语音助手，把耳机双击手势设为「语音助手」后，双击耳机即可执行下方所选功能。" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/tv_super_toggle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginLeft="12dp"
+                            android:background="@drawable/bg_toggle_row"
+                            android:paddingLeft="12dp"
+                            android:paddingTop="6dp"
+                            android:paddingRight="12dp"
+                            android:paddingBottom="6dp"
+                            android:text="已关闭"
+                            android:textColor="@color/toggle_state"
+                            android:textSize="13sp" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/tv_super_assistant_status"
+                        style="@style/Widget_Earbuds_RowSub"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:text="当前默认语音助手：未设置" />
+
+                    <TextView
+                        android:id="@+id/btn_super_assistant_settings"
+                        style="@style/Widget_Earbuds_Chip"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:text="去系统设置选择默认语音助手" />
+
+                    <TextView
+                        style="@style/Widget_Earbuds_RowSub"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="系统不允许应用自动把自身设为默认，需要在系统设置里手动选择「我的X5s Pro」（常见路径：设置 → 应用 → 默认应用 → 数字助理 / 默认语音助手）。" />
+                </LinearLayout>
+
+                <LinearLayout
+                    style="@style/Widget_Earbuds_Card"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <TextView
+                        style="@style/Widget_Earbuds_CardTitle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="双击时执行" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/chip_super_volume_up"
+                            style="@style/Widget_Earbuds_Chip"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="调高音量" />
+
+                        <TextView
+                            android:id="@+id/chip_super_volume_down"
+                            style="@style/Widget_Earbuds_Chip"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginLeft="8dp"
+                            android:text="调低音量" />
+
+                        <TextView
+                            android:id="@+id/chip_super_toggle_ldac"
+                            style="@style/Widget_Earbuds_Chip"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginLeft="8dp"
+                            android:text="切换 LDAC" />
+                    </LinearLayout>
+
+                    <TextView
+                        style="@style/Widget_Earbuds_RowSub"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:text="切换 LDAC 需要连接耳机串口：应用在后台时会复用连接，未运行时会自动连接一次后切换；切换 LDAC 会让耳机短暂重启。" />
+                </LinearLayout>
+
+                <LinearLayout
+                    style="@style/Widget_Earbuds_Card"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <TextView
+                        style="@style/Widget_Earbuds_CardTitle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="使用说明" />
+
+                    <TextView
+                        style="@style/Widget_Earbuds_RowSub"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="1. 打开上方总开关，并到系统设置中选择本应用为默认语音助手。
+2. 在首页「捏压操作」或耳机官方设置中，把轻捏两下设为「语音助手」。
+3. 双击耳机触发后，应用会执行这里选择的功能，不会弹出语音界面。
+4. 关闭总开关后，应用停止向系统声明语音助手，首页双击手势文案会恢复为「唤醒语音助手」。" />
+                </LinearLayout>
+            </LinearLayout>
+        </ScrollView>
 
         <!-- ============================================================ 固件刷机 -->
         <ScrollView
