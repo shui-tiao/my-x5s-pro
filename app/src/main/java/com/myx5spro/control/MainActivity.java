@@ -4008,10 +4008,8 @@ public class MainActivity extends AppCompatActivity {
             if (xiaomi) {
                 new AlertDialog.Builder(this)
                         .setTitle("已开启超级双击")
-                        .setMessage("还需要在系统设置里为「我的X5s Pro」完成两项绑定：\n"
-                                + "1. 默认数字助理应用选为「我的X5s Pro」；\n"
-                                + "2. 在「语音助手 → 语音蓝牙唤起」中也选择「我的X5s Pro」，否则耳机双击仍会唤起超级小爱。\n"
-                                + "同时把耳机双击手势设为「语音助手」。")
+                        .setMessage("请把「语音助手 → 语音蓝牙唤起」设为「我的X5s Pro」，"
+                                + "并将耳机双击手势设为「语音助手」。")
                         .setPositiveButton("去设置", (d, w) -> openDefaultAssistantSettings())
                         .setNegativeButton("稍后", null)
                         .show();
@@ -4067,28 +4065,26 @@ public class MainActivity extends AppCompatActivity {
         boolean xiaomi = SuperDoubleTap.isXiaomiDevice();
         tvSuperToggle.setText(enabled ? "已开启" : "已关闭");
         tvSuperToggle.setSelected(enabled);
-        if (enabled) {
+        if (xiaomi) {
+            tvSuperAssistantStatus.setText(enabled
+                    ? "请在「语音助手 → 语音蓝牙唤起」中选择「我的X5s Pro」"
+                    : "超级双击已关闭");
+        } else if (enabled) {
             boolean def = SuperDoubleTap.isDefaultAssistant(this);
-            if (def) {
-                tvSuperAssistantStatus.setText(xiaomi
-                        ? "当前默认语音助手：我的X5s Pro（已生效）\n小米设备还需在「语音助手 → 语音蓝牙唤起」中选择本应用"
-                        : "当前默认语音助手：我的X5s Pro（已生效）");
-            } else {
-                tvSuperAssistantStatus.setText("当前默认语音助手：未选择本应用 —— 点击下方按钮选择「我的X5s Pro」");
-            }
+            tvSuperAssistantStatus.setText(def
+                    ? "当前默认语音助手：我的X5s Pro（已生效）"
+                    : "当前默认语音助手：未选择本应用 —— 点击下方按钮选择「我的X5s Pro」");
         } else {
             tvSuperAssistantStatus.setText("当前默认语音助手：超级双击已关闭");
         }
         if (tvSuperAssistantHint != null) {
             tvSuperAssistantHint.setText(xiaomi
-                    ? "系统不允许应用自动把自身设为默认：请先把默认数字助理应用选为「我的X5s Pro」，"
-                            + "再到「语音助手 → 语音蓝牙唤起」中也选择「我的X5s Pro」，"
-                            + "否则耳机双击仍会唤起超级小爱。关闭总开关后系统会自动回落到超级小爱。"
+                    ? "只需在系统设置「语音助手 → 语音蓝牙唤起」中选择「我的X5s Pro」。"
                     : "系统不允许应用自动把自身设为默认，需要在系统设置里手动选择「我的X5s Pro」"
                             + "（常见路径：设置 → 应用 → 默认应用 → 数字助理 / 默认语音助手）。");
         }
         btnSuperAssistantSettings.setText(xiaomi
-                ? "去系统设置设置默认语音助手 / 语音蓝牙唤起"
+                ? "去系统设置设置「语音蓝牙唤起」"
                 : "去系统设置选择默认语音助手");
         btnSuperAssistantSettings.setVisibility(enabled ? View.VISIBLE : View.GONE);
         String action = SuperDoubleTap.getAction(this);
