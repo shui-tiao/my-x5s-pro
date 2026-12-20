@@ -1,6 +1,7 @@
 package com.myx5spro.control;
 
 import android.app.Activity;
+import android.os.Build;
 import android.os.Bundle;
 
 /**
@@ -12,8 +13,12 @@ public class SuperDoubleTapAssistActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (Build.VERSION.SDK_INT >= 27) {
+            // 锁屏状态下也要能触发动作；Activity 透明且立即结束，不会展示界面
+            setShowWhenLocked(true);
+        }
         if (SuperDoubleTap.isEnabled(this)) {
-            SuperDoubleTap.execute(getApplicationContext(), SuperDoubleTap.getAction(this), null);
+            SuperDoubleTap.execute(this, SuperDoubleTap.getActionForCurrentState(this), null);
         }
         finish();
     }

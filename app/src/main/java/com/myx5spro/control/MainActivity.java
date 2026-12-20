@@ -103,6 +103,13 @@ public class MainActivity extends AppCompatActivity {
     private TextView chipSuperVolumeUp;
     private TextView chipSuperVolumeDown;
     private TextView chipSuperToggleLdac;
+    private TextView chipSuperUnlockedOpenApp;
+    private TextView chipSuperLockedVolumeUp;
+    private TextView chipSuperLockedVolumeDown;
+    private TextView chipSuperLockedToggleLdac;
+    private View llSuperOpenAppConfig;
+    private EditText etSuperAppPackage;
+    private EditText etSuperAppActivity;
     private TextView tvPageTitle;
     private ImageView btnBack;
 
@@ -598,13 +605,32 @@ public class MainActivity extends AppCompatActivity {
         chipSuperVolumeUp = findViewById(R.id.chip_super_volume_up);
         chipSuperVolumeDown = findViewById(R.id.chip_super_volume_down);
         chipSuperToggleLdac = findViewById(R.id.chip_super_toggle_ldac);
+        chipSuperUnlockedOpenApp = findViewById(R.id.chip_super_unlocked_open_app);
+        chipSuperLockedVolumeUp = findViewById(R.id.chip_super_locked_volume_up);
+        chipSuperLockedVolumeDown = findViewById(R.id.chip_super_locked_volume_down);
+        chipSuperLockedToggleLdac = findViewById(R.id.chip_super_locked_toggle_ldac);
+        llSuperOpenAppConfig = findViewById(R.id.ll_super_open_app_config);
+        etSuperAppPackage = findViewById(R.id.et_super_app_package);
+        etSuperAppActivity = findViewById(R.id.et_super_app_activity);
         findViewById(R.id.row_super_double_tap_entry).setOnClickListener(
                 v -> showPage(PAGE_SUPER_DOUBLE_TAP));
         tvSuperToggle.setOnClickListener(v -> onSuperToggleClicked());
         btnSuperAssistantSettings.setOnClickListener(v -> openDefaultAssistantSettings());
-        chipSuperVolumeUp.setOnClickListener(v -> selectSuperAction(SuperDoubleTap.ACTION_VOLUME_UP));
-        chipSuperVolumeDown.setOnClickListener(v -> selectSuperAction(SuperDoubleTap.ACTION_VOLUME_DOWN));
-        chipSuperToggleLdac.setOnClickListener(v -> selectSuperAction(SuperDoubleTap.ACTION_TOGGLE_LDAC));
+        chipSuperVolumeUp.setOnClickListener(
+                v -> selectSuperAction(false, SuperDoubleTap.ACTION_VOLUME_UP));
+        chipSuperVolumeDown.setOnClickListener(
+                v -> selectSuperAction(false, SuperDoubleTap.ACTION_VOLUME_DOWN));
+        chipSuperToggleLdac.setOnClickListener(
+                v -> selectSuperAction(false, SuperDoubleTap.ACTION_TOGGLE_LDAC));
+        chipSuperUnlockedOpenApp.setOnClickListener(
+                v -> selectSuperAction(false, SuperDoubleTap.ACTION_OPEN_APP));
+        chipSuperLockedVolumeUp.setOnClickListener(
+                v -> selectSuperAction(true, SuperDoubleTap.ACTION_VOLUME_UP));
+        chipSuperLockedVolumeDown.setOnClickListener(
+                v -> selectSuperAction(true, SuperDoubleTap.ACTION_VOLUME_DOWN));
+        chipSuperLockedToggleLdac.setOnClickListener(
+                v -> selectSuperAction(true, SuperDoubleTap.ACTION_TOGGLE_LDAC));
+        initSuperAppInputs();
         renderSuperDoubleTapPage();
 
         channel.setListener(new SppChannel.Listener() {
@@ -4051,9 +4077,33 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    private void selectSuperAction(String action) {
-        SuperDoubleTap.setAction(this, action);
-        appendLog("[超级双击] 双击执行：" + SuperDoubleTap.actionLabel(action));
+    private void initSuperAppInputs() {
+        etSuperAppPackage.setText(SuperDoubleTap.getOpenAppPackage(this));
+        etSuperAppActivity.setText(SuperDoubleTap.getOpenAppActivity(this));
+        android.text.TextWatcher watcher = new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(android.text.Editable s) {
+                SuperDoubleTap.setOpenAppTarget(MainActivity.this,
+                        etSuperAppPackage.getText().toString().trim(),
+                        etSuperAppActivity.getText().toString().trim());
+            }
+        };
+        etSuperAppPackage.addTextChangedListener(watcher);
+        etSuperAppActivity.addTextChangedListener(watcher);
+    }
+
+    private void selectSuperAction(boolean locked, String action) {
+        SuperDoubleTap.setAction(this, locked, action);
+        appendLog("[超级双击] " + (locked ? "锁屏" : "解锁") + "时执行："
+                + SuperDoubleTap.actionLabel(action));
         renderSuperDoubleTapPage();
     }
 
@@ -4087,10 +4137,17 @@ public class MainActivity extends AppCompatActivity {
                 ? "去系统设置设置「语音蓝牙唤起」"
                 : "去系统设置选择默认语音助手");
         btnSuperAssistantSettings.setVisibility(enabled ? View.VISIBLE : View.GONE);
-        String action = SuperDoubleTap.getAction(this);
-        chipSuperVolumeUp.setSelected(SuperDoubleTap.ACTION_VOLUME_UP.equals(action));
-        chipSuperVolumeDown.setSelected(SuperDoubleTap.ACTION_VOLUME_DOWN.equals(action));
-        chipSuperToggleLdac.setSelected(SuperDoubleTap.ACTION_TOGGLE_LDAC.equals(action));
+        String unlockedAction = SuperDoubleTap.getAction(this, false);
+        String lockedAction = SuperDoubleTap.getAction(this, true);
+        chipSuperVolumeUp.setSelected(SuperDoubleTap.ACTION_VOLUME_UP.equals(unlockedAction));
+        chipSuperVolumeDown.setSelected(SuperDoubleTap.ACTION_VOLUME_DOWN.equals(unlockedAction));
+        chipSuperToggleLdac.setSelected(SuperDoubleTap.ACTION_TOGGLE_LDAC.equals(unlockedAction));
+        chipSuperUnlockedOpenApp.setSelected(SuperDoubleTap.ACTION_OPEN_APP.equals(unlockedAction));
+        chipSuperLockedVolumeUp.setSelected(SuperDoubleTap.ACTION_VOLUME_UP.equals(lockedAction));
+        chipSuperLockedVolumeDown.setSelected(SuperDoubleTap.ACTION_VOLUME_DOWN.equals(lockedAction));
+        chipSuperLockedToggleLdac.setSelected(SuperDoubleTap.ACTION_TOGGLE_LDAC.equals(lockedAction));
+        llSuperOpenAppConfig.setVisibility(
+                SuperDoubleTap.ACTION_OPEN_APP.equals(unlockedAction) ? View.VISIBLE : View.GONE);
     }
 
     private void openDefaultAssistantSettings() {

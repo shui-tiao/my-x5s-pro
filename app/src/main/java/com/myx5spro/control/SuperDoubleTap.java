@@ -1,6 +1,7 @@
 package com.myx5spro.control;
 
 import android.Manifest;
+import android.app.KeyguardManager;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.content.ComponentName;
@@ -33,14 +34,22 @@ public final class SuperDoubleTap {
     private static final String PREFS = "earbud_prefs";
     private static final String KEY_ENABLED = "super_double_tap_enabled";
     private static final String KEY_ACTION = "super_double_tap_action";
+    private static final String KEY_ACTION_UNLOCKED = "super_double_tap_action_unlocked";
+    private static final String KEY_ACTION_LOCKED = "super_double_tap_action_locked";
+    private static final String KEY_OPEN_APP_PACKAGE = "super_double_tap_open_app_package";
+    private static final String KEY_OPEN_APP_ACTIVITY = "super_double_tap_open_app_activity";
     private static final String KEY_LAST_ADDRESS = "last_device_address";
     private static final String KEY_LAST_LDAC = "last_ldac_on";
 
     public static final String ACTION_VOLUME_UP = "volume_up";
     public static final String ACTION_VOLUME_DOWN = "volume_down";
     public static final String ACTION_TOGGLE_LDAC = "toggle_ldac";
-    private static final String[] ACTIONS = {
+    public static final String ACTION_OPEN_APP = "open_app";
+    private static final String[] ACTIONS_BASE = {
             ACTION_VOLUME_UP, ACTION_VOLUME_DOWN, ACTION_TOGGLE_LDAC
+    };
+    private static final String[] ACTIONS_UNLOCKED = {
+            ACTION_VOLUME_UP, ACTION_VOLUME_DOWN, ACTION_TOGGLE_LDAC, ACTION_OPEN_APP
     };
 
     private SuperDoubleTap() {
@@ -54,19 +63,41 @@ public final class SuperDoubleTap {
         return prefs(ctx).getBoolean(KEY_ENABLED, false);
     }
 
-    public static String getAction(Context ctx) {
-        String a = prefs(ctx).getString(KEY_ACTION, ACTION_VOLUME_UP);
-        for (String s : ACTIONS) {
+    /** 设备当前是否处于锁屏状态。 */
+    public static boolean isDeviceLocked(Context ctx) {
+        try {
+            KeyguardManager km = (KeyguardManager) ctx.getSystemService(Context.KEYGUARD_SERVICE);
+            return km != null && km.isKeyguardLocked();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** 读取锁屏 / 解锁状态下配置的动作；旧版本只有单一动作，自动复用为两者的初始值。 */
+    public static String getAction(Context ctx, boolean locked) {
+        SharedPreferences sp = prefs(ctx);
+        String key = locked ? KEY_ACTION_LOCKED : KEY_ACTION_UNLOCKED;
+        String a = sp.getString(key, null);
+        if (a == null) {
+            a = sp.getString(KEY_ACTION, ACTION_VOLUME_UP);
+        }
+        String[] allowed = locked ? ACTIONS_BASE : ACTIONS_UNLOCKED;
+        for (String s : allowed) {
             if (s.equals(a)) {
-                return a;
+                return s;
             }
         }
         return ACTION_VOLUME_UP;
     }
 
-    public static void setAction(Context ctx, String action) {
+    public static String getActionForCurrentState(Context ctx) {
+        return getAction(ctx, isDeviceLocked(ctx));
+    }
+
+    public static void setAction(Context ctx, boolean locked, String action) {
+        String[] allowed = locked ? ACTIONS_BASE : ACTIONS_UNLOCKED;
         boolean ok = false;
-        for (String s : ACTIONS) {
+        for (String s : allowed) {
             if (s.equals(action)) {
                 ok = true;
                 break;
@@ -75,7 +106,8 @@ public final class SuperDoubleTap {
         if (!ok) {
             return;
         }
-        prefs(ctx).edit().putString(KEY_ACTION, action).apply();
+        String key = locked ? KEY_ACTION_LOCKED : KEY_ACTION_UNLOCKED;
+        prefs(ctx).edit().putString(key, action).apply();
     }
 
     public static String actionLabel(String action) {
@@ -85,7 +117,25 @@ public final class SuperDoubleTap {
         if (ACTION_TOGGLE_LDAC.equals(action)) {
             return "切换 LDAC";
         }
+        if (ACTION_OPEN_APP.equals(action)) {
+            return "打开应用";
+        }
         return "调高音量";
+    }
+
+    public static String getOpenAppPackage(Context ctx) {
+        return prefs(ctx).getString(KEY_OPEN_APP_PACKAGE, "");
+    }
+
+    public static String getOpenAppActivity(Context ctx) {
+        return prefs(ctx).getString(KEY_OPEN_APP_ACTIVITY, "");
+    }
+
+    public static void setOpenAppTarget(Context ctx, String pkg, String activity) {
+        prefs(ctx).edit()
+                .putString(KEY_OPEN_APP_PACKAGE, pkg == null ? "" : pkg)
+                .putString(KEY_OPEN_APP_ACTIVITY, activity == null ? "" : activity)
+                .apply();
     }
 
     /** 保存总开关并同步语音助手组件的启用状态。 */
@@ -210,8 +260,62 @@ public final class SuperDoubleTap {
             }
             return;
         }
+        if (ACTION_OPEN_APP.equals(action)) {
+            launchConfiguredApp(ctx);
+            if (callback != null) {
+                callback.run();
+            }
+            return;
+        }
         if (callback != null) {
             callback.run();
+        }
+    }
+
+    /** 启动用户在超级双击设置里填写的应用（活动名为空时打开默认入口）。 */
+    private static boolean launchConfiguredApp(Context ctx) {
+        String pkg = getOpenAppPackage(ctx).trim();
+        String act = getOpenAppActivity(ctx).trim();
+        if (pkg.contains("/")) {
+            String[] parts = pkg.split("/", 2);
+            pkg = parts[0].trim();
+            if (act.isEmpty() && parts.length > 1) {
+                act = parts[1].trim();
+            }
+        }
+        if (act.contains("/")) {
+            String[] parts = act.split("/", 2);
+            if (pkg.isEmpty()) {
+                pkg = parts[0].trim();
+            }
+            act = parts.length > 1 ? parts[1].trim() : "";
+        }
+        if (pkg.isEmpty()) {
+            toast(ctx, "超级双击：请先在设置中填写应用包名");
+            return false;
+        }
+        try {
+            Intent intent;
+            if (act.isEmpty()) {
+                intent = ctx.getPackageManager().getLaunchIntentForPackage(pkg);
+                if (intent == null) {
+                    toast(ctx, "超级双击：找不到应用 " + pkg);
+                    return false;
+                }
+            } else {
+                String cls = act.startsWith(".") ? pkg + act : act;
+                if (!cls.contains(".")) {
+                    cls = pkg + "." + cls;
+                }
+                intent = new Intent();
+                intent.setComponent(new ComponentName(pkg, cls));
+            }
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+            ctx.startActivity(intent);
+            return true;
+        } catch (Exception e) {
+            toast(ctx, "超级双击：无法打开应用，请检查包名或活动名");
+            return false;
         }
     }
 
