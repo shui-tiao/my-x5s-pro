@@ -3,6 +3,11 @@
 本项目的所有重要变更将记录在此文件中。
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.3.6] - 2026-12-20
+
+### 变更
+- 小米 MIUI / HyperOS 设备专项适配：「去系统设置」直接打开应用默认设置页（`com.android.settings.Settings$AdvancedAppsActivity`），并在设置页文案与开启提示中说明需同时把「语音蓝牙唤起」设为「我的X5s Pro」；这类设备关闭超级双击总开关时不再弹确认/提示，系统会自动回落至超级小爱。
+
 ## [1.3.5] - 2026-12-20
 
 ### 变更

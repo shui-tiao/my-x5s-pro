@@ -16,6 +16,8 @@ import android.provider.Settings;
 import android.service.voice.VoiceInteractionService;
 import android.widget.Toast;
 
+import java.util.Locale;
+
 import androidx.core.content.ContextCompat;
 
 import com.myx5spro.control.proto.EarbudCommands;
@@ -109,6 +111,29 @@ public final class SuperDoubleTap {
             } catch (Exception ignored) {
             }
         }
+    }
+
+    /** 是否为小米 MIUI / HyperOS 设备。 */
+    public static boolean isXiaomiDevice() {
+        String manufacturer = Build.MANUFACTURER;
+        if (manufacturer != null) {
+            String m = manufacturer.toLowerCase(Locale.ROOT);
+            if (m.contains("xiaomi") || m.contains("redmi") || m.contains("poco")) {
+                return true;
+            }
+        }
+        try {
+            Class<?> sp = Class.forName("android.os.SystemProperties");
+            java.lang.reflect.Method get = sp.getMethod("get", String.class, String.class);
+            for (String key : new String[]{"ro.miui.ui.version.name", "ro.mi.os.version.name"}) {
+                Object v = get.invoke(null, key, "");
+                if (v instanceof String && !((String) v).isEmpty()) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
     }
 
     /** 当前默认语音助手是否为本应用。 */

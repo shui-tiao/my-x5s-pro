@@ -98,6 +98,7 @@ public class MainActivity extends AppCompatActivity {
     private View pageSuperDoubleTap;
     private TextView tvSuperToggle;
     private TextView tvSuperAssistantStatus;
+    private TextView tvSuperAssistantHint;
     private TextView btnSuperAssistantSettings;
     private TextView chipSuperVolumeUp;
     private TextView chipSuperVolumeDown;
@@ -592,6 +593,7 @@ public class MainActivity extends AppCompatActivity {
         pageSuperDoubleTap = findViewById(R.id.page_super_double_tap);
         tvSuperToggle = findViewById(R.id.tv_super_toggle);
         tvSuperAssistantStatus = findViewById(R.id.tv_super_assistant_status);
+        tvSuperAssistantHint = findViewById(R.id.tv_super_assistant_hint);
         btnSuperAssistantSettings = findViewById(R.id.btn_super_assistant_settings);
         chipSuperVolumeUp = findViewById(R.id.chip_super_volume_up);
         chipSuperVolumeDown = findViewById(R.id.chip_super_volume_down);
@@ -3997,12 +3999,23 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void onSuperToggleClicked() {
+        boolean xiaomi = SuperDoubleTap.isXiaomiDevice();
         if (!SuperDoubleTap.isEnabled(this)) {
             SuperDoubleTap.setEnabled(this, true);
             appendLog("[超级双击] 已开启");
             renderSuperDoubleTapPage();
             updateUi();
-            if (!SuperDoubleTap.isDefaultAssistant(this)) {
+            if (xiaomi) {
+                new AlertDialog.Builder(this)
+                        .setTitle("已开启超级双击")
+                        .setMessage("还需要在系统设置里为「我的X5s Pro」完成两项绑定：\n"
+                                + "1. 默认数字助理应用选为「我的X5s Pro」；\n"
+                                + "2. 在「语音助手 → 语音蓝牙唤起」中也选择「我的X5s Pro」，否则耳机双击仍会唤起超级小爱。\n"
+                                + "同时把耳机双击手势设为「语音助手」。")
+                        .setPositiveButton("去设置", (d, w) -> openDefaultAssistantSettings())
+                        .setNegativeButton("稍后", null)
+                        .show();
+            } else if (!SuperDoubleTap.isDefaultAssistant(this)) {
                 new AlertDialog.Builder(this)
                         .setTitle("已开启超级双击")
                         .setMessage("还需要把「我的X5s Pro」设为系统默认语音助手：\n"
@@ -4012,18 +4025,19 @@ public class MainActivity extends AppCompatActivity {
                         .setNegativeButton("稍后", null)
                         .show();
             }
+        } else if (xiaomi) {
+            // 小米 MIUI / HyperOS 关闭后系统会自动回落到超级小爱，无需额外提醒
+            disableSuperDoubleTap();
+        } else if (SuperDoubleTap.isDefaultAssistant(this)) {
+            new AlertDialog.Builder(this)
+                    .setTitle("关闭超级双击？")
+                    .setMessage("当前「我的X5s Pro」正被设为默认语音助手。关闭后将不再响应耳机双击，"
+                            + "建议之后到系统设置把默认语音助手改回系统助手。")
+                    .setPositiveButton("关闭", (d, w) -> disableSuperDoubleTap())
+                    .setNegativeButton("取消", null)
+                    .show();
         } else {
-            if (SuperDoubleTap.isDefaultAssistant(this)) {
-                new AlertDialog.Builder(this)
-                        .setTitle("关闭超级双击？")
-                        .setMessage("当前「我的X5s Pro」正被设为默认语音助手。关闭后将不再响应耳机双击，"
-                                + "建议之后到系统设置把默认语音助手改回系统助手。")
-                        .setPositiveButton("关闭", (d, w) -> disableSuperDoubleTap())
-                        .setNegativeButton("取消", null)
-                        .show();
-            } else {
-                disableSuperDoubleTap();
-            }
+            disableSuperDoubleTap();
         }
     }
 
@@ -4033,7 +4047,7 @@ public class MainActivity extends AppCompatActivity {
         appendLog("[超级双击] 已关闭");
         renderSuperDoubleTapPage();
         updateUi();
-        if (wasDefault) {
+        if (wasDefault && !SuperDoubleTap.isXiaomiDevice()) {
             Toast.makeText(this, "已关闭超级双击；请到系统设置把默认语音助手改回系统助手",
                     Toast.LENGTH_LONG).show();
         }
@@ -4050,16 +4064,32 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         boolean enabled = SuperDoubleTap.isEnabled(this);
+        boolean xiaomi = SuperDoubleTap.isXiaomiDevice();
         tvSuperToggle.setText(enabled ? "已开启" : "已关闭");
         tvSuperToggle.setSelected(enabled);
         if (enabled) {
             boolean def = SuperDoubleTap.isDefaultAssistant(this);
-            tvSuperAssistantStatus.setText(def
-                    ? "当前默认语音助手：我的X5s Pro（已生效）"
-                    : "当前默认语音助手：未选择本应用 —— 点击下方按钮选择「我的X5s Pro」");
+            if (def) {
+                tvSuperAssistantStatus.setText(xiaomi
+                        ? "当前默认语音助手：我的X5s Pro（已生效）\n小米设备还需在「语音助手 → 语音蓝牙唤起」中选择本应用"
+                        : "当前默认语音助手：我的X5s Pro（已生效）");
+            } else {
+                tvSuperAssistantStatus.setText("当前默认语音助手：未选择本应用 —— 点击下方按钮选择「我的X5s Pro」");
+            }
         } else {
             tvSuperAssistantStatus.setText("当前默认语音助手：超级双击已关闭");
         }
+        if (tvSuperAssistantHint != null) {
+            tvSuperAssistantHint.setText(xiaomi
+                    ? "系统不允许应用自动把自身设为默认：请先把默认数字助理应用选为「我的X5s Pro」，"
+                            + "再到「语音助手 → 语音蓝牙唤起」中也选择「我的X5s Pro」，"
+                            + "否则耳机双击仍会唤起超级小爱。关闭总开关后系统会自动回落到超级小爱。"
+                    : "系统不允许应用自动把自身设为默认，需要在系统设置里手动选择「我的X5s Pro」"
+                            + "（常见路径：设置 → 应用 → 默认应用 → 数字助理 / 默认语音助手）。");
+        }
+        btnSuperAssistantSettings.setText(xiaomi
+                ? "去系统设置设置默认语音助手 / 语音蓝牙唤起"
+                : "去系统设置选择默认语音助手");
         btnSuperAssistantSettings.setVisibility(enabled ? View.VISIBLE : View.GONE);
         String action = SuperDoubleTap.getAction(this);
         chipSuperVolumeUp.setSelected(SuperDoubleTap.ACTION_VOLUME_UP.equals(action));
@@ -4068,6 +4098,17 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void openDefaultAssistantSettings() {
+        if (SuperDoubleTap.isXiaomiDevice()) {
+            try {
+                Intent intent = new Intent();
+                intent.setComponent(new android.content.ComponentName("com.android.settings",
+                        "com.android.settings.Settings$AdvancedAppsActivity"));
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(intent);
+                return;
+            } catch (Exception ignored) {
+            }
+        }
         try {
             startActivity(new Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS));
             return;

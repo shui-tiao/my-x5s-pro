@@ -1861,6 +1861,7 @@
                         android:text="去系统设置选择默认语音助手" />
 
                     <TextView
+                        android:id="@+id/tv_super_assistant_hint"
                         style="@style/Widget_Earbuds_RowSub"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
