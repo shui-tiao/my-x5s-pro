@@ -102,7 +102,7 @@ public final class SuperDoubleTap {
         int state = enabled
                 ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED
                 : PackageManager.COMPONENT_ENABLED_STATE_DISABLED;
-        for (Class<?> c : new Class<?>[]{SuperDoubleTapVoiceService.class, SuperDoubleTapSessionService.class}) {
+        for (Class<?> c : new Class<?>[]{SuperDoubleTapVoiceService.class, SuperDoubleTapSessionService.class, SuperDoubleTapAssistActivity.class}) {
             try {
                 pm.setComponentEnabledSetting(new ComponentName(ctx, c), state,
                         PackageManager.DONT_KILL_APP);
@@ -124,15 +124,24 @@ public final class SuperDoubleTap {
         }
         try {
             String s = Settings.Secure.getString(ctx.getContentResolver(), "voice_interaction_service");
-            if (s == null || s.isEmpty()) {
-                return false;
+            if (s != null && !s.isEmpty()) {
+                ComponentName cn = ComponentName.unflattenFromString(s);
+                if (cn != null && ctx.getPackageName().equals(cn.getPackageName())) {
+                    return true;
+                }
             }
-            ComponentName cn = ComponentName.unflattenFromString(s);
-            return cn != null && ctx.getPackageName().equals(cn.getPackageName())
-                    && SuperDoubleTapVoiceService.class.getName().equals(cn.getClassName());
         } catch (Throwable ignored) {
-            return false;
         }
+        // Android 10+ 默认助手由 RoleManager 的 ASSISTANT 角色持有，系统会写入 assistant 设置项
+        try {
+            String a = Settings.Secure.getString(ctx.getContentResolver(), "assistant");
+            if (a != null && (a.equals(ctx.getPackageName())
+                    || a.startsWith(ctx.getPackageName() + "/"))) {
+                return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
     }
 
     public static int lastLdac(Context ctx) {

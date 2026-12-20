@@ -3,6 +3,11 @@
 本项目的所有重要变更将记录在此文件中。
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.3.3] - 2026-12-20
+
+### 修复
+- 修复打开「超级双击」总开关后，系统「默认数字助理应用」列表里看不到「我的X5s Pro」的问题：为语音交互服务补充 `android.voice_interaction` 元数据（声明 `supportsAssist="true"`），并新增无界面的 `ACTION_ASSIST` Assist 入口 Activity；默认助手状态判断同步识别 `Settings.Secure.assistant`。
+
 ## [1.3.2] - 2026-12-20
 
 ### 新增（测试版）
