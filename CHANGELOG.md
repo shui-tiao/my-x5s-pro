@@ -3,6 +3,11 @@
 本项目的所有重要变更将记录在此文件中。
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.3.5] - 2026-12-20
+
+### 变更
+- 超级双击的 Assist 入口同步声明 `android.intent.action.VOICE_COMMAND`（含 `DEFAULT` 与 `VOICE_LAUNCH` 分类），供 HyperOS「语音助手 → 语音蓝牙唤起」把本应用列为蓝牙耳机语音键的可选目标。
+
 ## [1.3.4] - 2026-12-20
 
 ### 修复

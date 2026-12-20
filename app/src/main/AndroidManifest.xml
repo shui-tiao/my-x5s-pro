@@ -67,6 +67,12 @@
                 <action android:name="android.intent.action.ASSIST" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
+            <!-- 蓝牙耳机语音键（AT+BVRA / 语音助手按键）唤起入口：HyperOS 的「语音蓝牙唤起」据此列出可选应用 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VOICE_COMMAND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.VOICE_LAUNCH" />
+            </intent-filter>
         </activity>
         <service
             android:name=".SuperDoubleTapSessionService"
