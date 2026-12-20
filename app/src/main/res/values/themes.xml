@@ -1,11 +1,48 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- DayNight：跟随系统深浅色模式；颜色资源由 values / values-night 两套调色板提供 -->
+    <!-- DayNight：跟随系统深浅色模式；默认松石绿调色板见 values / values-night -->
     <style name="Theme.Earbuds" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="m3Primary">@color/m3_primary</item>
+        <item name="m3OnPrimary">@color/m3_on_primary</item>
+        <item name="m3PrimaryContainer">@color/m3_primary_container</item>
+        <item name="m3OnPrimaryContainer">@color/m3_on_primary_container</item>
+        <item name="m3Secondary">@color/m3_secondary</item>
+        <item name="m3OnSecondary">@color/m3_on_secondary</item>
+        <item name="m3SecondaryContainer">@color/m3_secondary_container</item>
+        <item name="m3OnSecondaryContainer">@color/m3_on_secondary_container</item>
+        <item name="m3Tertiary">@color/m3_tertiary</item>
+        <item name="m3OnTertiary">@color/m3_on_tertiary</item>
+        <item name="m3TertiaryContainer">@color/m3_tertiary_container</item>
+        <item name="m3OnTertiaryContainer">@color/m3_on_tertiary_container</item>
+        <item name="m3Surface">@color/bg</item>
+        <item name="m3SurfaceContainerLowest">@color/m3_surface_container_lowest</item>
+        <item name="m3SurfaceContainerLow">@color/surface</item>
+        <item name="m3SurfaceContainer">@color/surface_alt</item>
+        <item name="m3SurfaceContainerHigh">@color/surface_high</item>
+        <item name="m3SurfaceContainerHighest">@color/m3_surface_container_highest</item>
+        <item name="m3OnSurface">@color/text_primary</item>
+        <item name="m3OnSurfaceVariant">@color/text_secondary</item>
+        <item name="m3Outline">@color/m3_outline</item>
+        <item name="m3OutlineVariant">@color/stroke</item>
+        <item name="m3Divider">@color/divider</item>
+        <item name="m3Error">@color/danger</item>
+        <item name="m3PrimaryPressed">@color/accent_pressed</item>
+        <item name="m3Ripple">#26007D74</item>
+        <item name="colorPrimary">@color/m3_primary</item>
+        <item name="colorPrimaryDark">@color/bg</item>
+        <item name="colorAccent">@color/m3_primary</item>
+        <item name="colorControlActivated">@color/m3_primary</item>
+        <item name="colorControlNormal">@color/m3_outline</item>
+        <item name="colorButtonNormal">@color/m3_primary</item>
+        <item name="colorError">@color/danger</item>
+        <item name="android:colorBackground">@color/bg</item>
         <item name="android:windowBackground">@color/bg</item>
         <item name="android:statusBarColor">@color/bg</item>
         <item name="android:navigationBarColor">@color/bg</item>
-        <!-- 亮色模式下状态栏用深色图标 -->
         <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
+
+    <!-- Android 12 以下没有系统动态色，占位空 Overlay -->
+    <style name="ThemeOverlay.Earbuds.Dynamic" parent="" />
 </resources>

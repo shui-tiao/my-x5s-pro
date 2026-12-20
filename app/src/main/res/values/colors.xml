@@ -1,29 +1,49 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 亮色主题调色板：浅底 + 深色文字 + 单一强调色（深色模式见 values-night） -->
-    <color name="bg">#F3F5F8</color>
-    <color name="surface">#FFFFFF</color>
-    <color name="surface_alt">#ECEFF4</color>
-    <color name="surface_high">#E0E5EC</color>
-    <color name="stroke">#DCE2EA</color>
-    <color name="divider">#E3E8EF</color>
-    <color name="text_primary">#171D26</color>
-    <color name="text_secondary">#5B6673</color>
-    <color name="text_tertiary">#98A2B0</color>
-    <color name="accent">#4ED8A0</color>
-    <color name="accent_pressed">#3FC18F</color>
-    <color name="accent_dark">#08130F</color>
-    <color name="accent_dim">#D9F2E8</color>
-    <!-- 亮底上的强调色文字：用更深的绿保证对比度（深色模式为亮绿） -->
-    <color name="accent_text">#0E8A62</color>
-    <color name="warn">#B07B1A</color>
-    <color name="warn_dim">#FBF0D9</color>
-    <!-- 危险操作（移除等）：红色图标/强调 -->
-    <color name="danger">#E5484D</color>
-    <!-- 骨架屏：底色 + 扫光高光 -->
-    <color name="skeleton_base">#E4E9F0</color>
-    <color name="skeleton_highlight">#F8FAFC</color>
-    <!-- 应用图标背景：深色底 / 浅色底 -->
+    <!-- Material 3 亮色方案：默认松石绿种子；旧资源名保留并映射到 M3 角色，兼容二级页 -->
+    <color name="bg">#F5FBF9</color>
+    <color name="surface">#EEF5F3</color>
+    <color name="surface_alt">#E8EFED</color>
+    <color name="surface_high">#E2E9E7</color>
+    <color name="stroke">#BFC9C7</color>
+    <color name="divider">#DBE4E2</color>
+    <color name="text_primary">#171D1C</color>
+    <color name="text_secondary">#3F4947</color>
+    <color name="text_tertiary">#6F7977</color>
+    <color name="accent">#007D74</color>
+    <color name="accent_pressed">#00635C</color>
+    <color name="accent_dark">#FFFFFF</color>
+    <color name="accent_dim">#9DF2E6</color>
+    <color name="accent_text">#007D74</color>
+    <color name="warn">#79572F</color>
+    <color name="warn_dim">#FFDDB8</color>
+    <color name="danger">#B3261E</color>
+    <color name="skeleton_base">#DBE4E2</color>
+    <color name="skeleton_highlight">#EEF5F3</color>
     <color name="icon_bg_dark">#000000</color>
     <color name="icon_bg_light">#FFFFFF</color>
+
+    <!-- Material 3 语义色（松石绿） -->
+    <color name="m3_primary">#007D74</color>
+    <color name="m3_on_primary">#FFFFFF</color>
+    <color name="m3_primary_container">#9DF2E6</color>
+    <color name="m3_on_primary_container">#00201D</color>
+    <color name="m3_secondary">#4A635F</color>
+    <color name="m3_on_secondary">#FFFFFF</color>
+    <color name="m3_secondary_container">#CCE8E2</color>
+    <color name="m3_on_secondary_container">#06201C</color>
+    <color name="m3_tertiary">#79572F</color>
+    <color name="m3_on_tertiary">#FFFFFF</color>
+    <color name="m3_tertiary_container">#FFDDB8</color>
+    <color name="m3_on_tertiary_container">#291800</color>
+    <color name="m3_surface">#F5FBF9</color>
+    <color name="m3_surface_container_lowest">#FFFFFF</color>
+    <color name="m3_surface_container_low">#EEF5F3</color>
+    <color name="m3_surface_container">#E8EFED</color>
+    <color name="m3_surface_container_high">#E2E9E7</color>
+    <color name="m3_surface_container_highest">#DCE4E2</color>
+    <color name="m3_on_surface">#171D1C</color>
+    <color name="m3_on_surface_variant">#3F4947</color>
+    <color name="m3_outline">#6F7977</color>
+    <color name="m3_outline_variant">#BFC9C7</color>
 </resources>

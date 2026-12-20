@@ -33,6 +33,7 @@ public class SuperDoubleTapSession extends VoiceInteractionSession {
             finish();
             return;
         }
+        SuperDoubleTap.markTriggered(context);
         String action = SuperDoubleTap.getActionForCurrentState(context);
         Log.i(TAG, "onShow, action=" + action);
         final boolean[] finished = {false};

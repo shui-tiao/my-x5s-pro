@@ -3,14 +3,14 @@
     <item android:id="@android:id/background">
         <shape android:shape="rectangle">
             <corners android:radius="3dp" />
-            <solid android:color="@color/surface_high" />
+            <solid android:color="?attr/m3SurfaceContainerHighest" />
         </shape>
     </item>
     <item android:id="@android:id/progress">
         <clip>
             <shape android:shape="rectangle">
                 <corners android:radius="3dp" />
-                <solid android:color="@color/accent" />
+                <solid android:color="?attr/m3Primary" />
             </shape>
         </clip>
     </item>

@@ -2,14 +2,14 @@
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:state_selected="true">
         <shape android:shape="rectangle">
-            <solid android:color="@color/accent_dim" />
-            <corners android:radius="12dp" />
+            <solid android:color="?attr/m3SecondaryContainer" />
+            <corners android:radius="8dp" />
         </shape>
     </item>
     <item>
         <shape android:shape="rectangle">
-            <solid android:color="@color/surface_alt" />
-            <corners android:radius="12dp" />
+            <solid android:color="?attr/m3SurfaceContainerHigh" />
+            <corners android:radius="8dp" />
         </shape>
     </item>
 </selector>

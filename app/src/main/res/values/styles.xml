@@ -1,79 +1,145 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 卡片容器 -->
+    <!-- M3 filled card：24dp 圆角、surfaceContainerLow 填充、无描边 -->
     <style name="Widget_Earbuds_Card">
         <item name="android:background">@drawable/bg_card</item>
     </style>
 
-    <!-- 卡片小标题 -->
     <style name="Widget_Earbuds_CardTitle">
-        <item name="android:textColor">@color/text_secondary</item>
-        <item name="android:textSize">13sp</item>
-        <item name="android:textStyle">bold</item>
-        <item name="android:letterSpacing">0.08</item>
+        <item name="android:textColor">?attr/m3OnSurface</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:letterSpacing">0.01</item>
     </style>
 
-    <!-- 可选中 chips（EQ / 降噪等级） -->
+    <!-- M3 filter chip -->
     <style name="Widget_Earbuds_Chip">
         <item name="android:background">@drawable/bg_chip</item>
         <item name="android:textColor">@color/chip_text</item>
         <item name="android:textSize">13sp</item>
-        <item name="android:paddingLeft">16dp</item>
-        <item name="android:paddingRight">16dp</item>
-        <item name="android:paddingTop">9dp</item>
-        <item name="android:paddingBottom">9dp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:paddingLeft">12dp</item>
+        <item name="android:paddingRight">12dp</item>
+        <item name="android:paddingTop">8dp</item>
+        <item name="android:paddingBottom">8dp</item>
+        <item name="android:minHeight">36dp</item>
         <item name="android:clickable">true</item>
         <item name="android:focusable">true</item>
     </style>
 
-    <!-- ANC 三态分段控件的单元格 -->
+    <!-- M3 connected segmented button 单元格 -->
     <style name="Widget_Earbuds_SegmentCell">
         <item name="android:background">@drawable/bg_segment</item>
         <item name="android:textColor">@color/segment_content</item>
-        <item name="android:textSize">12sp</item>
-        <item name="android:textStyle">bold</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
         <item name="android:gravity">center</item>
         <item name="android:clickable">true</item>
         <item name="android:focusable">true</item>
     </style>
 
-    <!-- 主操作按钮（横幅上的「连接」） -->
+    <!-- M3 filled button -->
     <style name="Widget_Earbuds_PrimaryButton">
         <item name="android:background">@drawable/bg_primary_button</item>
-        <item name="android:textColor">@color/accent_dark</item>
+        <item name="android:textColor">?attr/m3OnPrimary</item>
         <item name="android:textSize">14sp</item>
-        <item name="android:textStyle">bold</item>
-        <item name="android:paddingLeft">18dp</item>
-        <item name="android:paddingRight">18dp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:paddingLeft">20dp</item>
+        <item name="android:paddingRight">20dp</item>
         <item name="android:paddingTop">10dp</item>
         <item name="android:paddingBottom">10dp</item>
         <item name="android:clickable">true</item>
         <item name="android:focusable">true</item>
     </style>
 
-    <!-- 圆形图标按钮（顶栏刷新 / 返回） -->
+    <!-- M3 标准图标按钮 -->
     <style name="Widget_Earbuds_IconButton">
         <item name="android:background">@drawable/bg_icon_button</item>
         <item name="android:clickable">true</item>
         <item name="android:focusable">true</item>
     </style>
 
-    <!-- 设置行标题 / 副标题 -->
+    <!-- M3 list item 标题 / 辅助文字 -->
     <style name="Widget_Earbuds_RowTitle">
-        <item name="android:textColor">@color/text_primary</item>
-        <item name="android:textSize">15sp</item>
+        <item name="android:textColor">?attr/m3OnSurface</item>
+        <item name="android:textSize">16sp</item>
     </style>
 
     <style name="Widget_Earbuds_RowSub">
-        <item name="android:textColor">@color/text_tertiary</item>
-        <item name="android:textSize">11sp</item>
+        <item name="android:textColor">?attr/m3OnSurfaceVariant</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:lineSpacingMultiplier">1.25</item>
         <item name="android:paddingTop">2dp</item>
     </style>
 
-    <!-- 设置页 / 关于页正文 -->
     <style name="Widget_Earbuds_Body">
-        <item name="android:textColor">@color/text_secondary</item>
+        <item name="android:textColor">?attr/m3OnSurfaceVariant</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:lineSpacingMultiplier">1.45</item>
+    </style>
+
+    <!-- 主 Tab 分区标题（M3 labelLarge / titleSmall） -->
+    <style name="Widget_Earbuds_SectionLabel">
+        <item name="android:textColor">?attr/m3OnSurfaceVariant</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:letterSpacing">0.02</item>
+    </style>
+
+    <!-- M3 tonal button -->
+    <style name="Widget_Earbuds_TonalButton">
+        <item name="android:background">@drawable/bg_tonal_button</item>
+        <item name="android:textColor">?attr/m3OnPrimaryContainer</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:gravity">center</item>
+        <item name="android:paddingLeft">18dp</item>
+        <item name="android:paddingRight">18dp</item>
+        <item name="android:paddingTop">11dp</item>
+        <item name="android:paddingBottom">11dp</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+    </style>
+
+    <!-- 超级双击动作选项文字 -->
+    <style name="Widget_Earbuds_SuperActionLabel">
+        <item name="android:textColor">@color/chip_text</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:singleLine">true</item>
+        <item name="android:ellipsize">end</item>
+    </style>
+
+    <!-- M3 tonal filter chip：无描边、选中用 secondaryContainer -->
+    <style name="Widget_Earbuds_FilterChip">
+        <item name="android:background">@drawable/bg_filter_chip</item>
+        <item name="android:textColor">@color/filter_chip_text</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:gravity">center</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+    </style>
+
+
+    <!-- 当前值胶囊：控制页右侧可点标签，填充色无描边 -->
+    <style name="Widget_Earbuds_ValueChip">
+        <item name="android:background">@drawable/bg_filter_chip</item>
+        <item name="android:textColor">?attr/m3OnSurface</item>
         <item name="android:textSize">13sp</item>
-        <item name="android:lineSpacingMultiplier">1.4</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:paddingLeft">12dp</item>
+        <item name="android:paddingRight">12dp</item>
+        <item name="android:paddingTop">8dp</item>
+        <item name="android:paddingBottom">8dp</item>
+        <item name="android:minHeight">36dp</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+    </style>
+
+    <!-- 底部选择面板进出动画 -->
+    <style name="Widget_Earbuds_BottomSheetAnimation">
+        <item name="android:windowEnterAnimation">@anim/sheet_slide_in</item>
+        <item name="android:windowExitAnimation">@anim/sheet_slide_out</item>
     </style>
 </resources>

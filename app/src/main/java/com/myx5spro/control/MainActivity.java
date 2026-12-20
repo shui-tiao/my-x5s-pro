@@ -1,33 +1,49 @@
 package com.myx5spro.control;
 
 import android.Manifest;
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ArgbEvaluator;
+import android.animation.ValueAnimator;
+import android.app.Dialog;
 import android.annotation.SuppressLint;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothProfile;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
 import android.content.pm.PackageManager;
 import android.content.pm.ShortcutInfo;
 import android.content.pm.ShortcutManager;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.Icon;
 import android.media.AudioManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
+import android.view.animation.OvershootInterpolator;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -39,6 +55,7 @@ import androidx.annotation.NonNull;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatDelegate;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.appcompat.widget.SwitchCompat;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 
@@ -60,6 +77,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.function.IntConsumer;
 
 /**
@@ -79,34 +98,82 @@ public class MainActivity extends AppCompatActivity {
 
     // ------------------------------------------------------------ 页面
     private static final int PAGE_MAIN = 0;
-    private static final int PAGE_SETTINGS = 1;
     private static final int PAGE_DEV = 2;
     private static final int PAGE_FLASH = 3;
     private static final int PAGE_LOG = 4;
     private static final int PAGE_SUPER_DOUBLE_TAP = 5;
     private int currentPage = PAGE_MAIN;
 
+    // M3 主区域三个 Tab
+    private static final int TAB_DEVICE = 0;
+    private static final int TAB_CONTROL = 1;
+    private static final int TAB_SETTINGS = 2;
+    private int currentMainTab = TAB_DEVICE;
+    /** 上一次显示的页面 / Tab，用于判断切换方向与是否播放转场动画。 */
+    private int lastShownTab = -1;
+
     private final EarbudState state = new EarbudState();
     private final SppChannel channel = new SppChannel();
     private final StringBuilder logBuf = new StringBuilder();
+    /** 日志页未打开时只累积文本，回到日志页再一次性写入，避免每次日志都触发布局。 */
+    private boolean logDirty;
+    private boolean uiUpdatePosted;
+    private boolean pendingResumeRefresh;
 
     private View pageMain;
-    private View pageSettings;
+    private View tabDevice;
+    private View tabControl;
+    private View tabSettings;
+    private View bottomNav;
+    private View navDevice;
+    private View navControl;
+    private View navSettings;
     private View pageDev;
     private View pageFlash;
+    /** 首次启动欢迎页：引导连接并选择耳机；false 表示已进入主界面。 */
+    private boolean welcomeMode;
+    private boolean welcomeCompleting;
+    private AlertDialog welcomeMismatchDialog;
+    private LinearLayout welcomeDeviceList;
+    private View welcomeStateCard;
+    private ImageView ivWelcomeStateIcon;
+    private TextView tvWelcomeStateTitle;
+    private TextView tvWelcomeStateDesc;
+    private TextView btnWelcomeAction;
+    private TextView tvWelcomeDeviceCount;
+    private TextView tvWelcomeFooter;
+    private ImageView ivWelcomeIconWhite;
+    private ImageView ivWelcomeIconBlack;
+    /** 欢迎页顶部应用图标白色/黑色轮换渐变动画。 */
+    private ValueAnimator welcomeIconAnimator;
+    /** 欢迎页状态卡主按钮当前动作。 */
+    private int welcomeAction = WELCOME_ACTION_NONE;
+    private static final int WELCOME_ACTION_NONE = 0;
+    private static final int WELCOME_ACTION_REQUEST_PERMISSION = 1;
+    private static final int WELCOME_ACTION_OPEN_SETTINGS = 2;
+    private static final int WELCOME_ACTION_OPEN_BLUETOOTH = 3;
+    /** 欢迎页置顶匹配的目标耳机名称（忽略空格与大小写差异）。 */
+    private static final String X5S_PRO_DEVICE_NAME_NORMALIZED = "荣耀亲选耳机x5spro";
+    private static final String KEY_ONBOARDING_DONE = "onboarding_completed";
+    private static final String KEY_BT_PERM_ASKED = "bt_permission_asked";
     private View pageLog;
     private View pageSuperDoubleTap;
-    private TextView tvSuperToggle;
+    private SwitchCompat swSuperToggle;
     private TextView tvSuperAssistantStatus;
     private TextView tvSuperAssistantHint;
+    private TextView tvSuperAssistantBadge;
+    private TextView tvSuperUsageStep1;
     private TextView btnSuperAssistantSettings;
-    private TextView chipSuperVolumeUp;
-    private TextView chipSuperVolumeDown;
-    private TextView chipSuperToggleLdac;
-    private TextView chipSuperUnlockedOpenApp;
-    private TextView chipSuperLockedVolumeUp;
-    private TextView chipSuperLockedVolumeDown;
-    private TextView chipSuperLockedToggleLdac;
+    private View flSuperAssistantIcon;
+    private ImageView ivSuperAssistantIcon;
+    private Boolean superConfiguredLast;
+    private View chipSuperVolumeUp;
+    private View chipSuperVolumeDown;
+    private View chipSuperToggleLdac;
+    private View chipSuperUnlockedOpenApp;
+    private View chipSuperLockedVolumeUp;
+    private View chipSuperLockedVolumeDown;
+    private View chipSuperLockedToggleLdac;
     private View llSuperOpenAppConfig;
     private EditText etSuperAppTarget;
     private TextView tvPageTitle;
@@ -121,10 +188,11 @@ public class MainActivity extends AppCompatActivity {
     private LinearLayout hiddenList;
     private View cardAnc;
     private View cardSound;
-    private View cardGrip;
     private View editBarAnc;
     private View editBarSound;
-    private View editBarGrip;
+    private View editControlTabCard;
+    private TextView tvEditControlSub;
+    private TextView btnToggleControlTab;
     private boolean homeEditing;
     /** 首页控制组件完整顺序（含已隐藏的），取值为 COMP_*。 */
     private List<String> homeOrder = new ArrayList<>();
@@ -141,7 +209,7 @@ public class MainActivity extends AppCompatActivity {
     private static final String COMP_ANC = "anc";
     private static final String COMP_SOUND = "sound";
     private static final String COMP_GRIP = "grip";
-    private static final String[] DEFAULT_HOME_ORDER = {COMP_ANC, COMP_SOUND, COMP_GRIP};
+    private static final String[] DEFAULT_HOME_ORDER = {COMP_ANC, COMP_SOUND};
     private static final String KEY_HOME_ORDER = "home_component_order";
     private static final String KEY_HOME_HIDDEN = "home_component_hidden";
 
@@ -155,24 +223,84 @@ public class MainActivity extends AppCompatActivity {
     private String bannerMsg;
     /** 上次横幅渲染的模式+副标题，未变化时不重设视图，避免每帧刷新造成忽明忽暗。 */
     private String lastBannerKey;
+    /** 应用是否在前台：后台不排任何自动重连，避免进程被缓存后仍持续建链耗电。 */
+    private boolean inForeground;
+    /** 已连接状态条是否折叠（连接成功后自动折叠，下拉短暂展开）。 */
+    private boolean bannerCollapsed;
+    /** 页面手势追踪：下拉展开已连接状态条，上滑把它推回去。 */
+    private float bannerGestureDownX;
+    private float bannerGestureDownY;
+    private boolean bannerGestureAtTop;
+    private boolean bannerGestureHandled;
+    private ValueAnimator bannerHeightAnimator;
+    private final Runnable bannerCollapseTask = () -> {
+        if (inForeground && channel.isConnected()) {
+            setBannerCollapsed(true, true);
+        }
+    };
+    /** 回前台后等窗口获得焦点并稳定一帧再刷新，避开系统返回转场动画。 */
+    private static final long RESUME_REFRESH_DELAY_MS = 320L;
+    private static final long RESUME_REFRESH_FALLBACK_MS = 950L;
+    private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
+    private final Runnable uiUpdateTask = () -> {
+        uiUpdatePosted = false;
+        if (!isFinishing() && !isDestroyed()) {
+            updateUi();
+        }
+    };
+    private final Runnable resumeShortcutsTask = () -> {
+        if (inForeground && !isFinishing() && !isDestroyed()) {
+            ensureShortcutsPublishedAsync();
+        }
+    };
+    private final Runnable resumeRefreshTask = () -> {
+        pendingResumeRefresh = false;
+        if (!inForeground || isFinishing() || isDestroyed()) {
+            return;
+        }
+        if (currentPage == PAGE_SUPER_DOUBLE_TAP) {
+            renderSuperDoubleTapPage();
+        }
+        if (!hasBtPermission()) {
+            return;
+        }
+        refresh();
+    };
 
     /** 电量三列。 */
     private TextView tvBatLeft;
     private ProgressBar barBatLeft;
-    private TextView tvBatLeftState;
     private TextView tvBatRight;
     private ProgressBar barBatRight;
-    private TextView tvBatRightState;
     private TextView tvBatCase;
     private ProgressBar barBatCase;
-    private TextView tvBatCaseState;
 
     /** 降噪分段主控与等级行。 */
     private TextView tvAncHint;
+    private M3SpinnerView pbAncSwitch;
+    private ImageView ivAncIcon;
+    private int lastAncIconRes;
+    /** 三组横向选择控件（降噪模式 / 降噪强度 / 音效）的平滑切换状态。 */
+    private static final class ChoiceAnim {
+        GradientDrawable fill;
+        ValueAnimator animator;
+        boolean initialized;
+        boolean selected;
+        float progress;
+        int selectedBg;
+        int unselectedBg;
+        int selectedText;
+        int unselectedText;
+    }
+
+    private static final ArgbEvaluator CHOICE_EVALUATOR = new ArgbEvaluator();
+    private final Map<View, ChoiceAnim> choiceAnims = new HashMap<>();
     private TextView segAncOff;
     private TextView segAncOn;
     private TextView segAncTrans;
     private View rowAncLevel;
+    private Boolean ancLevelExpandedTarget;
+    private ValueAnimator ancLevelAnimator;
     private TextView chipLevelSmart;
     private TextView chipLevelLight;
     private TextView chipLevelMedium;
@@ -186,8 +314,10 @@ public class MainActivity extends AppCompatActivity {
     private TextView chipEqTreble;
     private View rowLdac;
     private TextView tvLdacState;
+    private SwitchCompat swLdac;
     private View row3d;
     private TextView tvAudio3dState;
+    private SwitchCompat swAudio3d;
 
     /** 快捷操作（捏压/捏住）芯片。 */
     private TextView chipTwiceL;
@@ -213,9 +343,10 @@ public class MainActivity extends AppCompatActivity {
 
     // ---- 固件刷机 ----
     private LinearLayout flashVersionList;
-    private TextView tvFlashDevice;
-    private TextView tvFlashCurrent;
     private TextView tvFlashTarget;
+    private TextView tvFlashLogBadge;
+    private TextView tvFlashLogMeta;
+    private TextView tvFlashLogContent;
     private TextView tvFlashHint;
     private View flashProgressBox;
     private ProgressBar barFlash;
@@ -224,17 +355,14 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvFlashDetail;
     private TextView btnFlashStart;
     private TextView btnFlashCancel;
-    /** 自定义固件入口（从文件选择）。 */
+    /** 自定义固件入口（版本胶囊旁的「+」）。 */
     private View rowCustomFirmware;
-    private TextView tvCustomTitle;
-    private TextView tvCustomMeta;
-    private TextView tvCustomBadge;
     /** 用户选定并已通过格式自检的自定义固件；数据留在内存里，不再依赖 Uri 权限。 */
     private byte[] customFirmwareBytes;
     private FirmwareCatalog.Entry customFirmwareEntry;
     private final List<FirmwareCatalog.Entry> firmwareEntries = FirmwareCatalog.all();
     private final Map<String, View> firmwareRows = new HashMap<>();
-    private final Map<String, TextView> firmwareBadges = new HashMap<>();
+    private final Map<String, String> firmwareChangelogs = new HashMap<>();
     private FirmwareCatalog.Entry selectedFirmware;
     private FirmwareFlasher flasher;
     /** 刷写进行中：锁定页面切换、抑制握手与自动重连。 */
@@ -250,25 +378,24 @@ public class MainActivity extends AppCompatActivity {
     private boolean connecting;
     /** 首次 onResume 跳过（连接由 onCreate 负责），之后回到前台自动重连。 */
     private boolean firstResume = true;
-    /** 应用是否在前台：后台不排任何自动重连，避免进程被缓存后仍持续建链耗电。 */
-    private boolean inForeground;
     /** 本次连接是否已发送过官方握手序列（01 27 / 01 3a / 01 3e / 01 07）。 */
     private boolean handshakeSent;
     private BluetoothDevice target;
     private BroadcastReceiver bondReceiver;
-    /** 系统层（ACL）耳机连接状态：true=已连接 false=已断开 null=未知（按已连接处理）。 */
+    /** 系统层（ACL / 音频 Profile）耳机连接状态：true=已连接 false=未连接 null=尚未检测。 */
     private Boolean systemConnected;
+    private long systemConnectedAt;
     private BroadcastReceiver aclReceiver;
     /** 已连接卡片右侧的编解码器标签，如 LDAC · 96k。 */
     private TextView tvBannerCodec;
     /** 系统上报的当前编解码器；null 表示尚未取到。 */
     private String codecLabel;
+    private String lastCodecBadge;
     private BroadcastReceiver codecReceiver;
 
     /** 断开后自动重连：切换 LDAC 会让耳机重启蓝牙栈、SPP 掉线，需等耳机恢复再重试。 */
     private final android.os.Handler mainHandler =
             new android.os.Handler(android.os.Looper.getMainLooper());
-    private static final int RECONNECT_MAX_ATTEMPTS = 10;
     /** 系统层仍在线（串口可能被智慧空间占用）时的重连上限：同样必须有界，不能无限空转。 */
     private static final int RECONNECT_MAX_SYSTEM = 12;
     private static final long RECONNECT_DELAY_MS = 3000;
@@ -278,6 +405,9 @@ public class MainActivity extends AppCompatActivity {
     private static final String KEY_AUTO_RESUME = "auto_resume_playback";
     private static final String KEY_ICON_STYLE = "app_icon_style";
     private static final String KEY_THEME_MODE = "theme_mode";
+    private static final String KEY_COLOR_MODE = "color_mode";
+    /** 旧版布尔开关：仅用于迁移历史用户选择。 */
+    private static final String KEY_DYNAMIC_COLOR = "dynamic_color";
     private static final String KEY_SHORTCUTS_ENABLED = "launcher_shortcuts_enabled";
     /** 刷机提交写入后的重启窗口（毫秒时间戳）：只用于横幅提示，不再阻塞手动连接。 */
     private static final String KEY_FLASH_REBOOT_UNTIL = "flash_reboot_until";
@@ -293,6 +423,10 @@ public class MainActivity extends AppCompatActivity {
     private static final int THEME_SYSTEM = 0;
     private static final int THEME_LIGHT = 1;
     private static final int THEME_DARK = 2;
+    /** 配色：松石绿（默认）/ 经典紫 / 跟随系统取色（Android 12+）。 */
+    private static final int COLOR_TURQUOISE = 0;
+    private static final int COLOR_PURPLE = 1;
+    private static final int COLOR_DYNAMIC = 2;
     private static final String ICON_WHITE_DARK = "white_dark";
     private static final String ICON_WHITE_LIGHT = "white_light";
     private static final String ICON_BLACK_LIGHT = "black_light";
@@ -324,10 +458,12 @@ public class MainActivity extends AppCompatActivity {
     private boolean autoResumePlayback;
     private View rowAutoResume;
     private TextView tvAutoResumeState;
+    private SwitchCompat swAutoResume;
     /** 设置页「桌面长按快捷菜单」开关（默认开启）。 */
     private boolean shortcutsEnabled;
     private TextView tvShortcutsState;
     private TextView tvShortcutsHint;
+    private SwitchCompat swShortcuts;
     /** 桌面快捷方式请求的降噪目标：等连接握手完成后下发；-1 表示无。 */
     private int shortcutPendingAnc = -1;
     /** 上次发布是否成功绑定到图标别名（false 表示退化为包级发布，避免自愈误判重发）。 */
@@ -335,6 +471,8 @@ public class MainActivity extends AppCompatActivity {
     /** 外观主题设置行。 */
     private TextView tvThemeModeState;
     private int themeMode = THEME_SYSTEM;
+    private TextView tvColorModeState;
+    private int colorMode = COLOR_TURQUOISE;
     /** 当前应用图标配色，取值见 ICON_STYLES。 */
     private String iconStyle;
     private View[] iconRows;
@@ -347,13 +485,57 @@ public class MainActivity extends AppCompatActivity {
             if (!inForeground) {
                 return;
             }
-            if (!channel.isConnected() && !connecting && target != null) {
-                startConnect(target);
+            if (channel.isConnected() || connecting || target == null) {
+                return;
             }
+            if (!isSystemBluetoothConnected(target)) {
+                reconnectAttempts = 0;
+                bannerMsg = null;
+                updateUi();
+                appendLog("系统蓝牙未连接耳机，取消重连");
+                return;
+            }
+            startConnect(target);
         }
     };
 
-    /** 降噪切换超时兜底：2.5s 内没等到目标模式就结束「切换中」并提示。 */
+    /** 欢迎页应用图标轮换：每隔一段时间在白色与黑色配色之间渐变切换。 */
+    private final Runnable welcomeIconSwitchTask = new Runnable() {
+        @Override
+        public void run() {
+            if (!welcomeMode || ivWelcomeIconWhite == null || ivWelcomeIconBlack == null) {
+                return;
+            }
+            float fromWhite = ivWelcomeIconWhite.getAlpha();
+            float toWhite = fromWhite > 0.5f ? 0f : 1f;
+            if (welcomeIconAnimator != null) {
+                welcomeIconAnimator.removeAllUpdateListeners();
+                welcomeIconAnimator.removeAllListeners();
+                welcomeIconAnimator.cancel();
+            }
+            ValueAnimator anim = ValueAnimator.ofFloat(fromWhite, toWhite);
+            anim.setDuration(700L);
+            anim.setInterpolator(new DecelerateInterpolator());
+            anim.addUpdateListener(a -> {
+                float whiteAlpha = (float) a.getAnimatedValue();
+                ivWelcomeIconWhite.setAlpha(whiteAlpha);
+                ivWelcomeIconBlack.setAlpha(1f - whiteAlpha);
+            });
+            anim.addListener(new AnimatorListenerAdapter() {
+                @Override
+                public void onAnimationEnd(Animator animation) {
+                    welcomeIconAnimator = null;
+                    if (welcomeMode) {
+                        mainHandler.postDelayed(welcomeIconSwitchTask, 1600L);
+                    }
+                }
+            });
+            welcomeIconAnimator = anim;
+            anim.start();
+        }
+    };
+
+    /** 降噪切换超时兜底：2.5s 内没等到目标模式就结束转圈指示并提示。 */
     private final Runnable pendingAncTimeout = new Runnable() {
         @Override
         public void run() {
@@ -375,26 +557,81 @@ public class MainActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         activeInstance = new java.lang.ref.WeakReference<>(this);
         // 在加载布局前应用已保存的主题，避免启动瞬间闪一下错误的配色
-        themeMode = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                .getInt(KEY_THEME_MODE, THEME_SYSTEM);
+        SharedPreferences startPrefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        themeMode = startPrefs.getInt(KEY_THEME_MODE, THEME_SYSTEM);
+        if (startPrefs.contains(KEY_COLOR_MODE)) {
+            colorMode = startPrefs.getInt(KEY_COLOR_MODE, COLOR_TURQUOISE);
+        } else {
+            // 旧版仅支持默认紫与动态取色：已开启动态取色的用户保留原选择，其余统一升级为默认松石绿
+            colorMode = startPrefs.getBoolean(KEY_DYNAMIC_COLOR, false)
+                    ? COLOR_DYNAMIC : COLOR_TURQUOISE;
+        }
+        if (colorMode != COLOR_TURQUOISE && colorMode != COLOR_PURPLE
+                && colorMode != COLOR_DYNAMIC) {
+            colorMode = COLOR_TURQUOISE;
+        }
+        if (colorMode == COLOR_DYNAMIC && Build.VERSION.SDK_INT < 31) {
+            colorMode = COLOR_TURQUOISE;
+        }
         applyNightMode(themeMode);
-        setContentView(R.layout.activity_main);
+        if (colorMode == COLOR_PURPLE) {
+            getTheme().applyStyle(R.style.ThemeOverlay_Earbuds_Purple, true);
+        } else if (colorMode == COLOR_DYNAMIC && Build.VERSION.SDK_INT >= 31) {
+            getTheme().applyStyle(R.style.ThemeOverlay_Earbuds_Dynamic, true);
+        }
+        boolean showWelcome = !getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .getBoolean(KEY_ONBOARDING_DONE, false);
+        setContentView(showWelcome ? R.layout.activity_welcome : R.layout.activity_main);
+        // 动态取色时窗口背景、状态栏和导航栏同步为主题表面色
+        int windowBg = themeColor(R.attr.m3Surface);
+        getWindow().setStatusBarColor(windowBg);
+        getWindow().setNavigationBarColor(windowBg);
+        getWindow().getDecorView().setBackgroundColor(windowBg);
         // 让根容器先持有焦点，避免 EditText 自动弹出键盘挡住日志
         View root = findViewById(android.R.id.content);
         root.setFocusableInTouchMode(true);
         root.requestFocus();
 
-        // ---- 页面切换 ----
+        if (showWelcome) {
+            welcomeMode = true;
+            initWelcomePage();
+            return;
+        }
+
+        // ---- 页面切换：M3 三 Tab 主区域 + 二级页 ----
         pageMain = findViewById(R.id.page_main);
-        pageSettings = findViewById(R.id.page_settings);
+        tabDevice = findViewById(R.id.tab_device);
+        tabControl = findViewById(R.id.tab_control);
+        tabSettings = findViewById(R.id.tab_settings);
+        bottomNav = findViewById(R.id.bottom_nav);
+        navDevice = findViewById(R.id.nav_device);
+        navControl = findViewById(R.id.nav_control);
+        navSettings = findViewById(R.id.nav_settings);
+        navDevice.setOnClickListener(v -> selectMainTab(TAB_DEVICE));
+        navControl.setOnClickListener(v -> selectMainTab(TAB_CONTROL));
+        navSettings.setOnClickListener(v -> selectMainTab(TAB_SETTINGS));
         pageDev = findViewById(R.id.page_dev);
         tvPageTitle = findViewById(R.id.tv_page_title);
         btnBack = findViewById(R.id.btn_back);
-        btnBack.setOnClickListener(v -> showPage(
-                (currentPage == PAGE_LOG || currentPage == PAGE_SUPER_DOUBLE_TAP) ? PAGE_DEV : PAGE_MAIN));
-        findViewById(R.id.btn_settings).setOnClickListener(v -> showPage(PAGE_SETTINGS));
-        findViewById(R.id.btn_dev).setOnClickListener(v -> showPage(PAGE_DEV));
-        findViewById(R.id.btn_refresh).setOnClickListener(v -> refresh());
+        btnBack.setOnClickListener(v -> {
+            if (currentPage == PAGE_LOG) {
+                showPage(PAGE_DEV);
+            } else {
+                showPage(PAGE_MAIN);
+            }
+        });
+        findViewById(R.id.row_settings_flash_entry).setOnClickListener(v -> showPage(PAGE_FLASH));
+        findViewById(R.id.row_developer_entry).setOnClickListener(v -> showPage(PAGE_DEV));
+        View btnRefresh = findViewById(R.id.btn_refresh);
+        btnRefresh.setOnClickListener(v -> refresh());
+        btnRefresh.setOnLongClickListener(v -> {
+            if (currentPage == PAGE_MAIN && !flashInProgress) {
+                v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+                returnToWelcome();
+                return true;
+            }
+            return false;
+        });
         btnEditHome = findViewById(R.id.btn_edit_home);
         btnEditHome.setOnClickListener(v -> toggleHomeEdit());
         initHomeComponents();
@@ -412,45 +649,87 @@ public class MainActivity extends AppCompatActivity {
         // ---- 电量 ----
         tvBatLeft = findViewById(R.id.tv_bat_left);
         barBatLeft = findViewById(R.id.bar_bat_left);
-        tvBatLeftState = findViewById(R.id.tv_bat_left_state);
         tvBatRight = findViewById(R.id.tv_bat_right);
         barBatRight = findViewById(R.id.bar_bat_right);
-        tvBatRightState = findViewById(R.id.tv_bat_right_state);
         tvBatCase = findViewById(R.id.tv_bat_case);
         barBatCase = findViewById(R.id.bar_bat_case);
-        tvBatCaseState = findViewById(R.id.tv_bat_case_state);
 
         // ---- 降噪分段主控 ----
         tvAncHint = findViewById(R.id.tv_anc_hint);
+        pbAncSwitch = findViewById(R.id.pb_anc_switch);
+        ivAncIcon = findViewById(R.id.iv_anc_icon);
         segAncOff = findViewById(R.id.seg_anc_off);
         segAncOn = findViewById(R.id.seg_anc_on);
         segAncTrans = findViewById(R.id.seg_anc_trans);
-        segAncOff.setOnClickListener(v -> setAnc(EarbudCommands.ANC_OFF));
-        segAncOn.setOnClickListener(v -> setAnc(EarbudCommands.ANC_ON));
-        segAncTrans.setOnClickListener(v -> setAnc(EarbudCommands.ANC_TRANSPARENCY));
+        segAncOff.setOnClickListener(v -> {
+            pulse(v);
+            setAnc(EarbudCommands.ANC_OFF);
+        });
+        segAncOn.setOnClickListener(v -> {
+            pulse(v);
+            setAnc(EarbudCommands.ANC_ON);
+        });
+        segAncTrans.setOnClickListener(v -> {
+            pulse(v);
+            setAnc(EarbudCommands.ANC_TRANSPARENCY);
+        });
         rowAncLevel = findViewById(R.id.row_anc_level);
         chipLevelSmart = findViewById(R.id.chip_level_smart);
         chipLevelLight = findViewById(R.id.chip_level_light);
         chipLevelMedium = findViewById(R.id.chip_level_medium);
         chipLevelDeep = findViewById(R.id.chip_level_deep);
-        chipLevelSmart.setOnClickListener(v -> setAncLevel(EarbudCommands.LEVEL_SMART));
-        chipLevelLight.setOnClickListener(v -> setAncLevel(EarbudCommands.LEVEL_LIGHT));
-        chipLevelMedium.setOnClickListener(v -> setAncLevel(EarbudCommands.LEVEL_MEDIUM));
-        chipLevelDeep.setOnClickListener(v -> setAncLevel(EarbudCommands.LEVEL_DEEP));
+        chipLevelSmart.setOnClickListener(v -> {
+            pulse(v);
+            setAncLevel(EarbudCommands.LEVEL_SMART);
+        });
+        chipLevelLight.setOnClickListener(v -> {
+            pulse(v);
+            setAncLevel(EarbudCommands.LEVEL_LIGHT);
+        });
+        chipLevelMedium.setOnClickListener(v -> {
+            pulse(v);
+            setAncLevel(EarbudCommands.LEVEL_MEDIUM);
+        });
+        chipLevelDeep.setOnClickListener(v -> {
+            pulse(v);
+            setAncLevel(EarbudCommands.LEVEL_DEEP);
+        });
 
         // ---- 音效 ----
         chipEqStd = findViewById(R.id.chip_eq_std);
         chipEqBass = findViewById(R.id.chip_eq_bass);
         chipEqTreble = findViewById(R.id.chip_eq_treble);
-        chipEqStd.setOnClickListener(v -> setEq(EarbudCommands.EQ_STANDARD));
-        chipEqBass.setOnClickListener(v -> setEq(EarbudCommands.EQ_BASS));
-        chipEqTreble.setOnClickListener(v -> setEq(EarbudCommands.EQ_TREBLE));
+        // 给三组横向选择控件装上可插值的选中底色 + 水波纹背景
+        setupChoiceAnim(segAncOff, 22f, true);
+        setupChoiceAnim(segAncOn, 22f, true);
+        setupChoiceAnim(segAncTrans, 22f, true);
+        setupChoiceAnim(chipLevelSmart, 20f, false);
+        setupChoiceAnim(chipLevelLight, 20f, false);
+        setupChoiceAnim(chipLevelMedium, 20f, false);
+        setupChoiceAnim(chipLevelDeep, 20f, false);
+        setupChoiceAnim(chipEqStd, 20f, false);
+        setupChoiceAnim(chipEqBass, 20f, false);
+        setupChoiceAnim(chipEqTreble, 20f, false);
+        chipEqStd.setOnClickListener(v -> {
+            pulse(v);
+            setEq(EarbudCommands.EQ_STANDARD);
+        });
+        chipEqBass.setOnClickListener(v -> {
+            pulse(v);
+            setEq(EarbudCommands.EQ_BASS);
+        });
+        chipEqTreble.setOnClickListener(v -> {
+            pulse(v);
+            setEq(EarbudCommands.EQ_TREBLE);
+        });
         rowLdac = findViewById(R.id.row_ldac);
         tvLdacState = findViewById(R.id.tv_ldac_state);
+        swLdac = findViewById(R.id.sw_ldac);
         // 协议值 1=开、0=关、-1=未知；点击时按「当前是否开启」取反，切换前二次确认
         rowLdac.setOnClickListener(v -> confirmLdac(state.ldacOn != EarbudCommands.SWITCH_ON));
         row3d = findViewById(R.id.row_3d);
         tvAudio3dState = findViewById(R.id.tv_3d_state);
+        swAudio3d = findViewById(R.id.sw_3d);
         row3d.setOnClickListener(v -> {
             if (state.ldacOn == EarbudCommands.SWITCH_ON) {
                 appendLog("LDAC 开启时空间音频不可用，需先关闭 LDAC");
@@ -466,12 +745,37 @@ public class MainActivity extends AppCompatActivity {
         chipThreeR = findViewById(R.id.chip_three_r);
         chipHold = findViewById(R.id.chip_hold);
         chipCycle = findViewById(R.id.chip_cycle_l);
-        chipTwiceL.setOnClickListener(v -> pickPinchTwice(true));
-        chipTwiceR.setOnClickListener(v -> pickPinchTwice(false));
-        chipThreeL.setOnClickListener(v -> pickPinchThree(true));
-        chipThreeR.setOnClickListener(v -> pickPinchThree(false));
-        chipHold.setOnClickListener(v -> pickHold());
-        chipCycle.setOnClickListener(v -> pickHoldCycle());
+        chipTwiceL.setOnClickListener(v -> {
+            pulse(v);
+            pickPinchTwice(true);
+        });
+        chipTwiceR.setOnClickListener(v -> {
+            pulse(v);
+            pickPinchTwice(false);
+        });
+        chipThreeL.setOnClickListener(v -> {
+            pulse(v);
+            pickPinchThree(true);
+        });
+        chipThreeR.setOnClickListener(v -> {
+            pulse(v);
+            pickPinchThree(false);
+        });
+        chipHold.setOnClickListener(v -> {
+            pulse(v);
+            pickHold();
+        });
+        chipCycle.setOnClickListener(v -> {
+            pulse(v);
+            pickHoldCycle();
+        });
+        // M3 列表行整行可点：转发到对应芯片，扩大触控区域
+        findViewById(R.id.row_pinch_twice_l).setOnClickListener(v -> chipTwiceL.performClick());
+        findViewById(R.id.row_pinch_twice_r).setOnClickListener(v -> chipTwiceR.performClick());
+        findViewById(R.id.row_pinch_three_l).setOnClickListener(v -> chipThreeL.performClick());
+        findViewById(R.id.row_pinch_three_r).setOnClickListener(v -> chipThreeR.performClick());
+        findViewById(R.id.row_hold).setOnClickListener(v -> chipHold.performClick());
+        findViewById(R.id.row_cycle).setOnClickListener(v -> chipCycle.performClick());
 
         // ---- 二级页与调试功能（全部收进开发者选项页）----
         tvInfo = findViewById(R.id.tv_info);
@@ -500,9 +804,10 @@ public class MainActivity extends AppCompatActivity {
         // ---- 固件刷机（开发者选项 → 独立页面）----
         pageFlash = findViewById(R.id.page_flash);
         flashVersionList = findViewById(R.id.flash_version_list);
-        tvFlashDevice = findViewById(R.id.tv_flash_device);
-        tvFlashCurrent = findViewById(R.id.tv_flash_current);
         tvFlashTarget = findViewById(R.id.tv_flash_target);
+        tvFlashLogBadge = findViewById(R.id.tv_flash_log_badge);
+        tvFlashLogMeta = findViewById(R.id.tv_flash_log_meta);
+        tvFlashLogContent = findViewById(R.id.tv_flash_log_content);
         tvFlashHint = findViewById(R.id.tv_flash_hint);
         flashProgressBox = findViewById(R.id.flash_progress_box);
         barFlash = findViewById(R.id.bar_flash);
@@ -511,21 +816,17 @@ public class MainActivity extends AppCompatActivity {
         tvFlashDetail = findViewById(R.id.tv_flash_detail);
         btnFlashStart = findViewById(R.id.btn_flash_start);
         btnFlashCancel = findViewById(R.id.btn_flash_cancel);
-        findViewById(R.id.row_flash_entry).setOnClickListener(v -> showPage(PAGE_FLASH));
         btnFlashStart.setOnClickListener(v -> showFlashWarning());
         btnFlashCancel.setOnClickListener(v -> confirmCancelFlash());
         rowCustomFirmware = findViewById(R.id.row_custom_firmware);
-        tvCustomTitle = findViewById(R.id.tv_custom_title);
-        tvCustomMeta = findViewById(R.id.tv_custom_meta);
-        tvCustomBadge = findViewById(R.id.tv_custom_badge);
         rowCustomFirmware.setOnClickListener(v -> onCustomFirmwareClicked());
-        buildFirmwareList();
 
         // ---- 设置页：重连后自动恢复播放（默认关闭）----
         autoResumePlayback = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                 .getBoolean(KEY_AUTO_RESUME, false);
         rowAutoResume = findViewById(R.id.row_auto_resume);
         tvAutoResumeState = findViewById(R.id.tv_auto_resume_state);
+        swAutoResume = findViewById(R.id.sw_auto_resume);
         rowAutoResume.setOnClickListener(v -> {
             autoResumePlayback = !autoResumePlayback;
             getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
@@ -544,6 +845,7 @@ public class MainActivity extends AppCompatActivity {
         shortcutsEnabled = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                 .getBoolean(KEY_SHORTCUTS_ENABLED, true);
         tvShortcutsState = findViewById(R.id.tv_shortcuts_state);
+        swShortcuts = findViewById(R.id.sw_shortcuts);
         tvShortcutsHint = findViewById(R.id.tv_shortcuts_hint);
         findViewById(R.id.row_shortcuts).setOnClickListener(v ->
                 setShortcutsEnabled(!shortcutsEnabled));
@@ -554,12 +856,24 @@ public class MainActivity extends AppCompatActivity {
         // ---- 设置页：外观主题（跟随系统 / 亮色 / 暗色）----
         tvThemeModeState = findViewById(R.id.tv_theme_mode_state);
         findViewById(R.id.row_theme_mode).setOnClickListener(v ->
-                showChoice("深色模式",
+                showChoice("主题",
                         new CharSequence[]{"跟随系统", "亮色", "暗色"},
                         new int[]{THEME_SYSTEM, THEME_LIGHT, THEME_DARK},
                         themeMode,
                         this::setThemeMode));
         renderThemeMode();
+        tvColorModeState = findViewById(R.id.tv_color_mode_state);
+        findViewById(R.id.row_color_mode).setOnClickListener(v -> {
+            boolean dynamicSupported = Build.VERSION.SDK_INT >= 31;
+            CharSequence[] names = dynamicSupported
+                    ? new CharSequence[]{"松石绿", "经典紫", "跟随系统取色"}
+                    : new CharSequence[]{"松石绿", "经典紫"};
+            int[] values = dynamicSupported
+                    ? new int[]{COLOR_TURQUOISE, COLOR_PURPLE, COLOR_DYNAMIC}
+                    : new int[]{COLOR_TURQUOISE, COLOR_PURPLE};
+            showChoice("颜色", names, values, colorMode, this::setColorMode);
+        });
+        renderColorMode();
 
         // ---- 设置页：应用图标（四种配色）----
         String storedIconStyle = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
@@ -592,15 +906,21 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.btn_clear_log).setOnClickListener(v -> {
             logBuf.setLength(0);
             tvLog.setText("");
+            logDirty = false;
         });
 
         // ---- 超级双击（测试版）----
-        SuperDoubleTap.syncComponents(this);
+        // 组件同步属于 PackageManager Binder 写入，放后台执行，避免拖慢启动/回前台首帧
+        ioExecutor.execute(() -> SuperDoubleTap.syncComponents(getApplicationContext()));
         pageSuperDoubleTap = findViewById(R.id.page_super_double_tap);
-        tvSuperToggle = findViewById(R.id.tv_super_toggle);
+        swSuperToggle = findViewById(R.id.sw_super_toggle);
         tvSuperAssistantStatus = findViewById(R.id.tv_super_assistant_status);
         tvSuperAssistantHint = findViewById(R.id.tv_super_assistant_hint);
+        tvSuperAssistantBadge = findViewById(R.id.tv_super_assistant_badge);
+        tvSuperUsageStep1 = findViewById(R.id.tv_super_usage_step1);
         btnSuperAssistantSettings = findViewById(R.id.btn_super_assistant_settings);
+        flSuperAssistantIcon = findViewById(R.id.fl_super_assistant_icon);
+        ivSuperAssistantIcon = findViewById(R.id.iv_super_assistant_icon);
         chipSuperVolumeUp = findViewById(R.id.chip_super_volume_up);
         chipSuperVolumeDown = findViewById(R.id.chip_super_volume_down);
         chipSuperToggleLdac = findViewById(R.id.chip_super_toggle_ldac);
@@ -610,24 +930,40 @@ public class MainActivity extends AppCompatActivity {
         chipSuperLockedToggleLdac = findViewById(R.id.chip_super_locked_toggle_ldac);
         llSuperOpenAppConfig = findViewById(R.id.ll_super_open_app_config);
         etSuperAppTarget = findViewById(R.id.et_super_app_target);
-        findViewById(R.id.row_super_double_tap_entry).setOnClickListener(
-                v -> showPage(PAGE_SUPER_DOUBLE_TAP));
-        tvSuperToggle.setOnClickListener(v -> onSuperToggleClicked());
+        findViewById(R.id.row_super_double_tap_entry).setOnClickListener(v -> {
+            currentMainTab = TAB_CONTROL;
+            showPage(PAGE_SUPER_DOUBLE_TAP);
+        });
+        findViewById(R.id.row_super_toggle).setOnClickListener(v -> onSuperToggleClicked());
         btnSuperAssistantSettings.setOnClickListener(v -> openDefaultAssistantSettings());
-        chipSuperVolumeUp.setOnClickListener(
-                v -> selectSuperAction(false, SuperDoubleTap.ACTION_VOLUME_UP));
-        chipSuperVolumeDown.setOnClickListener(
-                v -> selectSuperAction(false, SuperDoubleTap.ACTION_VOLUME_DOWN));
-        chipSuperToggleLdac.setOnClickListener(
-                v -> selectSuperAction(false, SuperDoubleTap.ACTION_TOGGLE_LDAC));
-        chipSuperUnlockedOpenApp.setOnClickListener(
-                v -> selectSuperAction(false, SuperDoubleTap.ACTION_OPEN_APP));
-        chipSuperLockedVolumeUp.setOnClickListener(
-                v -> selectSuperAction(true, SuperDoubleTap.ACTION_VOLUME_UP));
-        chipSuperLockedVolumeDown.setOnClickListener(
-                v -> selectSuperAction(true, SuperDoubleTap.ACTION_VOLUME_DOWN));
-        chipSuperLockedToggleLdac.setOnClickListener(
-                v -> selectSuperAction(true, SuperDoubleTap.ACTION_TOGGLE_LDAC));
+        chipSuperVolumeUp.setOnClickListener(v -> {
+            pulse(v);
+            selectSuperAction(false, SuperDoubleTap.ACTION_VOLUME_UP);
+        });
+        chipSuperVolumeDown.setOnClickListener(v -> {
+            pulse(v);
+            selectSuperAction(false, SuperDoubleTap.ACTION_VOLUME_DOWN);
+        });
+        chipSuperToggleLdac.setOnClickListener(v -> {
+            pulse(v);
+            selectSuperAction(false, SuperDoubleTap.ACTION_TOGGLE_LDAC);
+        });
+        chipSuperUnlockedOpenApp.setOnClickListener(v -> {
+            pulse(v);
+            selectSuperAction(false, SuperDoubleTap.ACTION_OPEN_APP);
+        });
+        chipSuperLockedVolumeUp.setOnClickListener(v -> {
+            pulse(v);
+            selectSuperAction(true, SuperDoubleTap.ACTION_VOLUME_UP);
+        });
+        chipSuperLockedVolumeDown.setOnClickListener(v -> {
+            pulse(v);
+            selectSuperAction(true, SuperDoubleTap.ACTION_VOLUME_DOWN);
+        });
+        chipSuperLockedToggleLdac.setOnClickListener(v -> {
+            pulse(v);
+            selectSuperAction(true, SuperDoubleTap.ACTION_TOGGLE_LDAC);
+        });
         initSuperAppInputs();
         renderSuperDoubleTapPage();
 
@@ -635,6 +971,8 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void onConnected(String deviceName) {
                 connecting = false;
+                systemConnected = true;
+                systemConnectedAt = System.currentTimeMillis();
                 bannerMsg = null;
                 reconnectAttempts = 0;
                 flashJustFinished = false;
@@ -754,29 +1092,35 @@ public class MainActivity extends AppCompatActivity {
         if (page != PAGE_MAIN && homeEditing) {
             exitHomeEdit();
         }
+        int oldPage = currentPage;
+        boolean pageChanged = oldPage != page;
         currentPage = page;
         pageMain.setVisibility(page == PAGE_MAIN ? View.VISIBLE : View.GONE);
-        pageSettings.setVisibility(page == PAGE_SETTINGS ? View.VISIBLE : View.GONE);
+        bottomNav.setVisibility(page == PAGE_MAIN ? View.VISIBLE : View.GONE);
         pageDev.setVisibility(page == PAGE_DEV ? View.VISIBLE : View.GONE);
         pageFlash.setVisibility(page == PAGE_FLASH ? View.VISIBLE : View.GONE);
         pageLog.setVisibility(page == PAGE_LOG ? View.VISIBLE : View.GONE);
         pageSuperDoubleTap.setVisibility(page == PAGE_SUPER_DOUBLE_TAP ? View.VISIBLE : View.GONE);
         btnBack.setVisibility(page == PAGE_MAIN ? View.GONE : View.VISIBLE);
-        btnEditHome.setVisibility(page == PAGE_MAIN ? View.VISIBLE : View.GONE);
-        tvPageTitle.setText(page == PAGE_SETTINGS ? "设置与关于"
-                : page == PAGE_DEV ? "开发者选项"
-                : page == PAGE_FLASH ? "固件刷机"
-                : page == PAGE_LOG ? "运行日志"
-                : page == PAGE_SUPER_DOUBLE_TAP ? "超级双击"
-                : homeEditing ? "编辑首页" : "我的X5s Pro");
+        if (page == PAGE_MAIN) {
+            applyMainTab(!pageChanged);
+        } else {
+            btnEditHome.setVisibility(View.GONE);
+            tvPageTitle.setText(page == PAGE_DEV ? "开发者选项"
+                    : page == PAGE_FLASH ? "固件刷机"
+                    : page == PAGE_LOG ? "运行日志"
+                    : "超级双击");
+        }
         if (page == PAGE_SUPER_DOUBLE_TAP) {
             renderSuperDoubleTapPage();
         }
         if (page == PAGE_LOG) {
             tvLog.setText(logBuf.toString());
+            logDirty = false;
             logScroll.post(() -> logScroll.fullScroll(View.FOCUS_DOWN));
         }
         if (page == PAGE_FLASH) {
+            ensureFirmwareListBuilt();
             renderFlashPage();
             if (channel.isConnected()) {
                 // 补读身份帧与 01 07 能力清单：固件版本（tag7）只能从 01 07 应答拿到
@@ -784,6 +1128,183 @@ public class MainActivity extends AppCompatActivity {
                 channel.sendRaw(EarbudCommands.handshakeFrames()[3]);
             }
         }
+        if (pageChanged) {
+            // 前进从右侧滑入、返回从左侧滑入，配合淡入形成 M3 方向感
+            int fromDepth = pageDepth(oldPage);
+            int toDepth = pageDepth(page);
+            View target = pageView(page);
+            animatePageIn(target, toDepth >= fromDepth ? 28f : -24f, 0f);
+            if (page == PAGE_MAIN && bottomNav != null) {
+                bottomNav.animate().cancel();
+                bottomNav.setAlpha(0f);
+                bottomNav.animate().alpha(1f).setDuration(240L)
+                        .setInterpolator(new DecelerateInterpolator(2.0f)).start();
+            }
+        }
+    }
+
+    /** 页面层级：主页面 0，工具/详情 1，日志 2；用于决定转场方向。 */
+    private int pageDepth(int page) {
+        if (page == PAGE_MAIN) {
+            return 0;
+        }
+        if (page == PAGE_LOG) {
+            return 2;
+        }
+        return 1;
+    }
+
+    private View pageView(int page) {
+        switch (page) {
+            case PAGE_DEV:
+                return pageDev;
+            case PAGE_FLASH:
+                return pageFlash;
+            case PAGE_LOG:
+                return pageLog;
+            case PAGE_SUPER_DOUBLE_TAP:
+                return pageSuperDoubleTap;
+            default:
+                return pageMain;
+        }
+    }
+
+    /** 页面 / 卡片进入动画：按方向位移 + 淡入。 */
+    private void animatePageIn(View target, float dxDp, float startAlpha) {
+        if (target == null) {
+            return;
+        }
+        float density = getResources().getDisplayMetrics().density;
+        target.animate().cancel();
+        target.setAlpha(startAlpha);
+        target.setTranslationX(dxDp * density);
+        target.animate().alpha(1f).translationX(0f)
+                .setDuration(260L)
+                .setInterpolator(new DecelerateInterpolator(2.2f))
+                .start();
+    }
+
+    /** 点击控件时的轻量按压回弹，给操作一个确认感。 */
+    private void pulse(View v) {
+        if (v == null) {
+            return;
+        }
+        v.animate().cancel();
+        v.setScaleX(1f);
+        v.setScaleY(1f);
+        v.animate().scaleX(0.95f).scaleY(0.95f)
+                .setDuration(80L)
+                .setInterpolator(new DecelerateInterpolator(1.4f))
+                .withEndAction(() -> v.animate().scaleX(1f).scaleY(1f)
+                        .setDuration(170L)
+                        .setInterpolator(new OvershootInterpolator(1.8f))
+                        .start())
+                .start();
+    }
+
+    /** 底部导航选中指示器的弹性放大。 */
+    private void animateNavItem(View nav) {
+        if (!(nav instanceof ViewGroup) || ((ViewGroup) nav).getChildCount() == 0) {
+            return;
+        }
+        View indicator = ((ViewGroup) nav).getChildAt(0);
+        indicator.animate().cancel();
+        indicator.setScaleX(0.82f);
+        indicator.setScaleY(0.82f);
+        indicator.animate().scaleX(1f).scaleY(1f)
+                .setDuration(230L)
+                .setInterpolator(new OvershootInterpolator(1.8f))
+                .start();
+    }
+
+    /** 显隐切换：显示时淡入 + 轻微下滑归位，保证测试可立即看到最终可见性。 */
+    private void setVisibleAnimated(View v, boolean show) {
+        if (v == null) {
+            return;
+        }
+        if (show) {
+            if (v.getVisibility() != View.VISIBLE) {
+                float density = getResources().getDisplayMetrics().density;
+                v.animate().cancel();
+                v.setVisibility(View.VISIBLE);
+                v.setAlpha(0f);
+                v.setTranslationY(-8f * density);
+                v.animate().alpha(1f).translationY(0f)
+                        .setDuration(220L)
+                        .setInterpolator(new DecelerateInterpolator(2.0f))
+                        .start();
+            }
+        } else {
+            if (v.getVisibility() == View.GONE) {
+                return;
+            }
+            v.animate().cancel();
+            v.setAlpha(1f);
+            v.setTranslationY(0f);
+            v.setVisibility(View.GONE);
+        }
+    }
+
+    /** 切换底部导航的三个主 Tab；隐藏的卡片仍保留在视图树中。 */
+    private void selectMainTab(int tab) {
+        if (homeEditing) {
+            exitHomeEdit();
+        }
+        if (currentPage != PAGE_MAIN) {
+            currentMainTab = tab;
+            showPage(PAGE_MAIN);
+            return;
+        }
+        if (currentMainTab == tab) {
+            return;
+        }
+        currentMainTab = tab;
+        applyMainTab(true);
+    }
+
+    /** 按当前 Tab 刷新页面可见性、底栏选中态、顶栏标题与编辑入口。 */
+    private void applyMainTab() {
+        applyMainTab(true);
+    }
+
+    private void applyMainTab(boolean animate) {
+        if (tabDevice == null) {
+            return;
+        }
+        int oldTab = lastShownTab;
+        boolean controlHidden = hiddenComponents.contains(COMP_GRIP);
+        if (controlHidden && currentMainTab == TAB_CONTROL) {
+            currentMainTab = TAB_DEVICE;
+        }
+        boolean device = currentMainTab == TAB_DEVICE;
+        boolean control = currentMainTab == TAB_CONTROL;
+        tabDevice.setVisibility(device ? View.VISIBLE : View.GONE);
+        tabControl.setVisibility(control ? View.VISIBLE : View.GONE);
+        tabSettings.setVisibility(currentMainTab == TAB_SETTINGS ? View.VISIBLE : View.GONE);
+        navControl.setVisibility(controlHidden ? View.GONE : View.VISIBLE);
+        navDevice.setSelected(device);
+        navControl.setSelected(control);
+        navSettings.setSelected(currentMainTab == TAB_SETTINGS);
+        btnEditHome.setVisibility(device ? View.VISIBLE : View.GONE);
+        if (device) {
+            tvPageTitle.setText(homeEditing ? "编辑首页" : "我的X5s Pro");
+        } else if (control) {
+            tvPageTitle.setText("轻捏操控");
+        } else {
+            tvPageTitle.setText("设置");
+        }
+        if (animate && oldTab >= 0 && oldTab != currentMainTab) {
+            View target = device ? tabDevice : control ? tabControl : tabSettings;
+            animatePageIn(target, currentMainTab > oldTab ? 22f : -22f, 0.45f);
+            animateNavItem(device ? navDevice : control ? navControl : navSettings);
+        }
+        lastShownTab = currentMainTab;
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        trackBannerSwipe(ev);
+        return super.dispatchTouchEvent(ev);
     }
 
     @Override
@@ -796,10 +1317,14 @@ public class MainActivity extends AppCompatActivity {
             exitHomeEdit();
             return;
         }
-        if (currentPage == PAGE_LOG || currentPage == PAGE_SUPER_DOUBLE_TAP) {
+        if (currentPage == PAGE_LOG) {
             showPage(PAGE_DEV);
+        } else if (currentPage == PAGE_SUPER_DOUBLE_TAP) {
+            showPage(PAGE_MAIN);
         } else if (currentPage != PAGE_MAIN) {
             showPage(PAGE_MAIN);
+        } else if (currentMainTab != TAB_DEVICE) {
+            selectMainTab(TAB_DEVICE);
         } else {
             super.onBackPressed();
         }
@@ -813,9 +1338,6 @@ public class MainActivity extends AppCompatActivity {
         state.batteryLeft = -1;
         state.batteryRight = -1;
         state.batteryCase = -1;
-        state.chargingLeft = false;
-        state.chargingRight = false;
-        state.chargingCase = false;
         state.ancMode = -1;
         state.ancLevel = -1;
         state.eqLevel = -1;
@@ -854,7 +1376,7 @@ public class MainActivity extends AppCompatActivity {
         } else if (inFlashRebootWindow()) {
             key = "reboot";
             // 提示归提示，连接按钮保留：耳机十几秒就回来了，不该把入口藏起来
-            sub = "设备写完 Flash 正在重启，可点「连接」立即重试";
+            sub = "设备重启中，可点「连接」重试";
             connectBtnVisibility = View.VISIBLE;
         } else if (bannerMsg != null) {
             key = "msg:" + bannerMsg;
@@ -862,11 +1384,29 @@ public class MainActivity extends AppCompatActivity {
             connectBtnVisibility = View.VISIBLE;
         } else {
             key = "off";
-            sub = "点击「连接」选择已配对的耳机";
+            sub = target != null && Boolean.FALSE.equals(systemConnected)
+                    ? "请先在系统蓝牙中连接耳机"
+                    : "点击连接已配对的耳机";
             connectBtnVisibility = View.VISIBLE;
         }
         String fullKey = key + "|" + sub;
-        if (fullKey.equals(lastBannerKey)) {
+        boolean changed = !fullKey.equals(lastBannerKey);
+        String oldKind = null;
+        if (lastBannerKey != null) {
+            int sep = lastBannerKey.indexOf('|');
+            oldKind = sep >= 0 ? lastBannerKey.substring(0, sep) : lastBannerKey;
+        }
+        boolean becameConnected = "ok".equals(key) && !"ok".equals(oldKind);
+        boolean leftConnected = !"ok".equals(key) && "ok".equals(oldKind);
+        if (!changed) {
+            // 状态与文案都没变：只修复因布局重建导致的可见性偏差，不重设背景/文字。
+            if (!channel.isConnected() && bannerCollapsed) {
+                mainHandler.removeCallbacks(bannerCollapseTask);
+                showBannerImmediately();
+            } else if (channel.isConnected() && !bannerCollapsed
+                    && banner.getVisibility() != View.VISIBLE && bannerHeightAnimator == null) {
+                showBannerImmediately();
+            }
             return;
         }
         lastBannerKey = fullKey;
@@ -875,38 +1415,257 @@ public class MainActivity extends AppCompatActivity {
             case "ok":
                 banner.setBackgroundResource(R.drawable.bg_banner_ok);
                 ivBannerIcon.setImageResource(R.drawable.ic_bluetooth);
-                ivBannerIcon.setColorFilter(ContextCompat.getColor(this, R.color.accent));
+                ivBannerIcon.setColorFilter(themeColor(R.attr.m3Primary));
                 tvBannerTitle.setText("已连接");
                 tvBannerSub.setText(sub);
                 break;
             case "connecting":
                 banner.setBackgroundResource(R.drawable.bg_banner_warn);
                 ivBannerIcon.setImageResource(R.drawable.ic_bluetooth);
-                ivBannerIcon.setColorFilter(ContextCompat.getColor(this, R.color.warn));
+                ivBannerIcon.setColorFilter(themeColor(R.attr.m3Tertiary));
                 tvBannerTitle.setText("正在连接…");
                 tvBannerSub.setText(sub);
                 break;
             case "off":
                 banner.setBackgroundResource(R.drawable.bg_banner_off);
                 ivBannerIcon.setImageResource(R.drawable.ic_bluetooth);
-                ivBannerIcon.setColorFilter(ContextCompat.getColor(this, R.color.text_secondary));
+                ivBannerIcon.setColorFilter(themeColor(R.attr.m3OnSurfaceVariant));
                 tvBannerTitle.setText("未连接耳机");
                 tvBannerSub.setText(sub);
                 break;
             case "reboot":
                 banner.setBackgroundResource(R.drawable.bg_banner_warn);
                 ivBannerIcon.setImageResource(R.drawable.ic_info);
-                ivBannerIcon.setColorFilter(ContextCompat.getColor(this, R.color.warn));
+                ivBannerIcon.setColorFilter(themeColor(R.attr.m3Tertiary));
                 tvBannerTitle.setText("耳机重启中");
                 tvBannerSub.setText(sub);
                 break;
             default:
                 banner.setBackgroundResource(R.drawable.bg_banner_warn);
                 ivBannerIcon.setImageResource(R.drawable.ic_info);
-                ivBannerIcon.setColorFilter(ContextCompat.getColor(this, R.color.warn));
+                ivBannerIcon.setColorFilter(themeColor(R.attr.m3Tertiary));
                 tvBannerTitle.setText(bannerMsg);
                 tvBannerSub.setText(sub);
                 break;
+        }
+        if ("ok".equals(key)) {
+            if (becameConnected) {
+                // 连接成功后先展示片刻已连接状态，再自动折叠；之后下拉可短暂展开。
+                mainHandler.removeCallbacks(bannerCollapseTask);
+                showBannerImmediately();
+                mainHandler.postDelayed(bannerCollapseTask, 1400L);
+            } else if (!bannerCollapsed && banner.getVisibility() != View.VISIBLE) {
+                showBannerImmediately();
+            }
+        } else {
+            mainHandler.removeCallbacks(bannerCollapseTask);
+            if (leftConnected || bannerCollapsed || banner.getVisibility() != View.VISIBLE) {
+                showBannerImmediately();
+            }
+        }
+    }
+
+    /** 展开状态下状态条的自然高度。 */
+    private int bannerExpandedHeight() {
+        if (banner == null) {
+            return 0;
+        }
+        int width = banner.getWidth();
+        if (width <= 0) {
+            float density = getResources().getDisplayMetrics().density;
+            width = Math.max(1, getResources().getDisplayMetrics().widthPixels
+                    - Math.round(32f * density));
+        }
+        banner.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        return Math.max(banner.getMeasuredHeight(), 1);
+    }
+
+    private void cancelBannerAnimation() {
+        if (bannerHeightAnimator != null) {
+            ValueAnimator anim = bannerHeightAnimator;
+            bannerHeightAnimator = null;
+            anim.cancel();
+        }
+    }
+
+    private void showBannerImmediately() {
+        if (banner == null) {
+            return;
+        }
+        cancelBannerAnimation();
+        bannerCollapsed = false;
+        ViewGroup.LayoutParams lp = banner.getLayoutParams();
+        lp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+        banner.setLayoutParams(lp);
+        banner.setVisibility(View.VISIBLE);
+        banner.setAlpha(1f);
+    }
+
+    private void hideBannerImmediately() {
+        if (banner == null) {
+            return;
+        }
+        cancelBannerAnimation();
+        bannerCollapsed = true;
+        ViewGroup.LayoutParams lp = banner.getLayoutParams();
+        lp.height = 0;
+        banner.setLayoutParams(lp);
+        banner.setVisibility(View.GONE);
+    }
+
+    /** 折叠 / 展开已连接状态条；仅在已连接时允许折叠。 */
+    private void setBannerCollapsed(boolean collapse, boolean animate) {
+        if (banner == null) {
+            return;
+        }
+        if (!collapse) {
+            if (!bannerCollapsed && banner.getVisibility() == View.VISIBLE) {
+                return;
+            }
+            if (!animate) {
+                showBannerImmediately();
+                return;
+            }
+            cancelBannerAnimation();
+            bannerCollapsed = false;
+            int full = bannerExpandedHeight();
+            banner.setVisibility(View.VISIBLE);
+            ViewGroup.LayoutParams lp = banner.getLayoutParams();
+            lp.height = 0;
+            banner.setLayoutParams(lp);
+            ValueAnimator anim = ValueAnimator.ofInt(0, full);
+            anim.setDuration(220L);
+            anim.setInterpolator(new DecelerateInterpolator(2f));
+            anim.addUpdateListener(a -> {
+                ViewGroup.LayoutParams p = banner.getLayoutParams();
+                p.height = (int) a.getAnimatedValue();
+                banner.setLayoutParams(p);
+            });
+            anim.addListener(new AnimatorListenerAdapter() {
+                @Override
+                public void onAnimationEnd(Animator animation) {
+                    if (bannerHeightAnimator != animation) {
+                        return;
+                    }
+                    bannerHeightAnimator = null;
+                    ViewGroup.LayoutParams p = banner.getLayoutParams();
+                    p.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                    banner.setLayoutParams(p);
+                    banner.setVisibility(View.VISIBLE);
+                    banner.setAlpha(1f);
+                }
+            });
+            bannerHeightAnimator = anim;
+            anim.start();
+            return;
+        }
+        if (bannerCollapsed && banner.getVisibility() == View.GONE) {
+            return;
+        }
+        if (!animate || banner.getVisibility() != View.VISIBLE || banner.getHeight() <= 0) {
+            hideBannerImmediately();
+            return;
+        }
+        cancelBannerAnimation();
+        int from = banner.getHeight();
+        ValueAnimator anim = ValueAnimator.ofInt(from, 0);
+        anim.setDuration(200L);
+        anim.setInterpolator(new DecelerateInterpolator(2f));
+        anim.addUpdateListener(a -> {
+            ViewGroup.LayoutParams p = banner.getLayoutParams();
+            p.height = (int) a.getAnimatedValue();
+            banner.setLayoutParams(p);
+        });
+        anim.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (bannerHeightAnimator != animation) {
+                    return;
+                }
+                bannerHeightAnimator = null;
+                bannerCollapsed = true;
+                ViewGroup.LayoutParams p = banner.getLayoutParams();
+                p.height = 0;
+                banner.setLayoutParams(p);
+                banner.setVisibility(View.GONE);
+            }
+        });
+        bannerHeightAnimator = anim;
+        anim.start();
+    }
+
+    /** 在设备页顶部下拉：短暂展开已连接状态条。 */
+    private void revealConnectedBannerTemporarily() {
+        if (!channel.isConnected() || banner == null) {
+            return;
+        }
+        mainHandler.removeCallbacks(bannerCollapseTask);
+        if (bannerCollapsed) {
+            setBannerCollapsed(false, true);
+        } else if (banner.getVisibility() != View.VISIBLE) {
+            showBannerImmediately();
+        }
+        mainHandler.postDelayed(bannerCollapseTask, 2400L);
+    }
+
+    /** 连接中/已连接时手动上滑，把展开的已连接状态条推回折叠态。 */
+    private void dismissConnectedBannerBySwipe() {
+        if (!channel.isConnected() || banner == null) {
+            return;
+        }
+        mainHandler.removeCallbacks(bannerCollapseTask);
+        setBannerCollapsed(true, true);
+    }
+
+    /**
+     * 全局观察设备页上的纵向手势（不消费事件）：
+     * 顶部下拉 → 短暂展开已连接状态条；页面上滑 → 立即把状态条推回去。
+     */
+    private void trackBannerSwipe(MotionEvent ev) {
+        int action = ev.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            bannerGestureHandled = false;
+            bannerGestureDownY = -1f;
+            if (currentPage != PAGE_MAIN || currentMainTab != TAB_DEVICE
+                    || homeEditing || banner == null || tabDevice == null
+                    || tabDevice.getVisibility() != View.VISIBLE) {
+                return;
+            }
+            int[] loc = new int[2];
+            tabDevice.getLocationOnScreen(loc);
+            float rawY = ev.getRawY();
+            if (rawY < loc[1] || rawY > loc[1] + tabDevice.getHeight()) {
+                return;
+            }
+            bannerGestureDownX = ev.getRawX();
+            bannerGestureDownY = rawY;
+            bannerGestureAtTop = tabDevice.getScrollY() == 0;
+            return;
+        }
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            bannerGestureHandled = false;
+            bannerGestureDownY = -1f;
+            return;
+        }
+        if (action != MotionEvent.ACTION_MOVE || bannerGestureDownY < 0f
+                || bannerGestureHandled || !channel.isConnected()) {
+            return;
+        }
+        float dy = ev.getRawY() - bannerGestureDownY;
+        float dx = ev.getRawX() - bannerGestureDownX;
+        float threshold = 24f * getResources().getDisplayMetrics().density;
+        if (Math.abs(dy) < threshold || Math.abs(dy) <= Math.abs(dx) * 1.25f) {
+            return;
+        }
+        if (dy > 0f && bannerCollapsed && bannerGestureAtTop) {
+            // 页面下拉：展开状态条
+            bannerGestureHandled = true;
+            revealConnectedBannerTemporarily();
+        } else if (dy < 0f && !bannerCollapsed && banner.getVisibility() == View.VISIBLE) {
+            // 页面上滑：把状态条推回折叠态，并与自动折叠定时器解耦
+            bannerGestureHandled = true;
+            dismissConnectedBannerBySwipe();
         }
     }
 
@@ -926,6 +1685,8 @@ public class MainActivity extends AppCompatActivity {
 
     private void requestBtPermission() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+                    .putBoolean(KEY_BT_PERM_ASKED, true).apply();
             ActivityCompat.requestPermissions(this, PERMS_12, REQ_BT_PERM);
         }
     }
@@ -935,12 +1696,398 @@ public class MainActivity extends AppCompatActivity {
                                            @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQ_BT_PERM) {
+            if (welcomeMode) {
+                if (hasBtPermission()) {
+                    refreshWelcomeDevices();
+                } else {
+                    renderWelcomePermissionState();
+                }
+                return;
+            }
             if (hasBtPermission()) {
                 autoConnect();
             } else {
                 bannerMsg = "缺少蓝牙权限";
                 updateBanner();
             }
+        }
+    }
+
+    // ------------------------------------------------------------ 首次启动欢迎页
+
+    private void initWelcomePage() {
+        welcomeDeviceList = findViewById(R.id.welcome_device_list);
+        welcomeStateCard = findViewById(R.id.welcome_state_card);
+        ivWelcomeStateIcon = findViewById(R.id.iv_welcome_state_icon);
+        tvWelcomeStateTitle = findViewById(R.id.tv_welcome_state_title);
+        tvWelcomeStateDesc = findViewById(R.id.tv_welcome_state_desc);
+        btnWelcomeAction = findViewById(R.id.btn_welcome_action);
+        tvWelcomeDeviceCount = findViewById(R.id.tv_welcome_device_count);
+        tvWelcomeFooter = findViewById(R.id.tv_welcome_footer);
+        setupWelcomeIconRotation();
+
+        View btnRefresh = findViewById(R.id.btn_welcome_refresh);
+        if (btnRefresh != null) {
+            btnRefresh.setOnClickListener(v -> {
+                v.animate().rotationBy(360f).setDuration(360L).start();
+                if (!hasBtPermission()) {
+                    requestBtPermission();
+                    renderWelcomePermissionState();
+                } else {
+                    refreshWelcomeDevices();
+                }
+            });
+        }
+        if (btnWelcomeAction != null) {
+            btnWelcomeAction.setOnClickListener(v -> handleWelcomeAction());
+        }
+
+        if (!hasBtPermission()) {
+            renderWelcomePermissionState();
+            boolean asked = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                    .getBoolean(KEY_BT_PERM_ASKED, false);
+            if (!asked) {
+                requestBtPermission();
+            }
+        } else {
+            refreshWelcomeDevices();
+        }
+    }
+
+    private void handleWelcomeAction() {
+        switch (welcomeAction) {
+            case WELCOME_ACTION_REQUEST_PERMISSION:
+                requestBtPermission();
+                break;
+            case WELCOME_ACTION_OPEN_SETTINGS:
+                openWelcomeAppSettings();
+                break;
+            case WELCOME_ACTION_OPEN_BLUETOOTH:
+                openWelcomeBluetoothSettings();
+                break;
+            default:
+                break;
+        }
+    }
+
+    private void renderWelcomePermissionState() {
+        if (!welcomeMode) {
+            return;
+        }
+        boolean asked = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .getBoolean(KEY_BT_PERM_ASKED, false);
+        boolean canAskAgain = Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+                || ActivityCompat.shouldShowRequestPermissionRationale(
+                        this, Manifest.permission.BLUETOOTH_CONNECT);
+        if (asked && !canAskAgain) {
+            showWelcomeState(R.drawable.ic_settings, "蓝牙权限未开启",
+                    "请在系统应用设置中允许「附近设备」权限，用于查找已配对的耳机并建立连接。",
+                    "打开应用设置", WELCOME_ACTION_OPEN_SETTINGS);
+        } else {
+            showWelcomeState(R.drawable.ic_bluetooth, "需要蓝牙权限",
+                    "用于查找已配对的耳机并建立连接，不会上传设备信息。",
+                    "授予蓝牙权限", WELCOME_ACTION_REQUEST_PERMISSION);
+        }
+    }
+
+    private void showWelcomeState(int iconRes, String title, String desc,
+                                  String actionText, int action) {
+        if (welcomeDeviceList != null) {
+            welcomeDeviceList.setVisibility(View.GONE);
+        }
+        if (tvWelcomeDeviceCount != null) {
+            tvWelcomeDeviceCount.setText("");
+        }
+        if (tvWelcomeFooter != null) {
+            tvWelcomeFooter.setVisibility(View.GONE);
+        }
+        if (welcomeStateCard == null) {
+            return;
+        }
+        welcomeStateCard.setVisibility(View.VISIBLE);
+        ivWelcomeStateIcon.setImageResource(iconRes);
+        tvWelcomeStateTitle.setText(title);
+        tvWelcomeStateDesc.setText(desc);
+        welcomeAction = action;
+        if (action == WELCOME_ACTION_NONE || actionText == null || actionText.isEmpty()) {
+            btnWelcomeAction.setVisibility(View.GONE);
+        } else {
+            btnWelcomeAction.setVisibility(View.VISIBLE);
+            btnWelcomeAction.setText(actionText);
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private void refreshWelcomeDevices() {
+        if (!welcomeMode) {
+            return;
+        }
+        if (!hasBtPermission()) {
+            renderWelcomePermissionState();
+            return;
+        }
+        BluetoothManager bm = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
+        BluetoothAdapter adapter = bm == null ? null : bm.getAdapter();
+        if (adapter == null) {
+            showWelcomeState(R.drawable.ic_bluetooth, "未检测到蓝牙",
+                    "当前设备不支持蓝牙，无法连接耳机。", null, WELCOME_ACTION_NONE);
+            return;
+        }
+        boolean enabled;
+        try {
+            enabled = adapter.isEnabled();
+        } catch (SecurityException e) {
+            enabled = false;
+        }
+        if (!enabled) {
+            showWelcomeState(R.drawable.ic_bluetooth, "蓝牙未开启",
+                    "打开蓝牙并连接耳机后，再回来选择你的耳机。",
+                    "前往系统蓝牙", WELCOME_ACTION_OPEN_BLUETOOTH);
+            return;
+        }
+        List<BluetoothDevice> devices;
+        try {
+            devices = bondedDevices();
+        } catch (SecurityException e) {
+            renderWelcomePermissionState();
+            return;
+        }
+        List<BluetoothDevice> featured = new ArrayList<>();
+        List<BluetoothDevice> others = new ArrayList<>();
+        if (devices != null) {
+            for (BluetoothDevice d : devices) {
+                if (d == null) {
+                    continue;
+                }
+                if (isX5sProName(readBluetoothDeviceName(d))) {
+                    featured.add(d);
+                } else {
+                    others.add(d);
+                }
+            }
+        }
+        List<BluetoothDevice> ordered = new ArrayList<>(featured);
+        ordered.addAll(others);
+        if (ordered.isEmpty()) {
+            showWelcomeState(R.drawable.ic_earbud, "还没有已配对的耳机",
+                    "请先在系统蓝牙中配对并连接你的耳机，完成后回到这里选择。",
+                    "前往系统蓝牙", WELCOME_ACTION_OPEN_BLUETOOTH);
+            return;
+        }
+        renderWelcomeDeviceList(ordered);
+    }
+
+    @SuppressLint("MissingPermission")
+    private String readBluetoothDeviceName(BluetoothDevice device) {
+        String name = null;
+        try {
+            name = device.getName();
+        } catch (SecurityException ignored) {
+        }
+        if ((name == null || name.trim().isEmpty()) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                name = device.getAlias();
+            } catch (Exception ignored) {
+            }
+        }
+        return name;
+    }
+
+    private boolean isX5sProName(String name) {
+        if (name == null) {
+            return false;
+        }
+        StringBuilder compact = new StringBuilder();
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (!Character.isWhitespace(c) && c != '\u3000') {
+                compact.append(c);
+            }
+        }
+        return compact.toString().equalsIgnoreCase(X5S_PRO_DEVICE_NAME_NORMALIZED);
+    }
+
+    @SuppressLint("MissingPermission")
+    private void renderWelcomeDeviceList(List<BluetoothDevice> devices) {
+        welcomeStateCard.setVisibility(View.GONE);
+        welcomeDeviceList.removeAllViews();
+        welcomeDeviceList.setVisibility(View.VISIBLE);
+        tvWelcomeDeviceCount.setText(devices.size() + " 台");
+        if (tvWelcomeFooter != null) {
+            tvWelcomeFooter.setVisibility(View.VISIBLE);
+        }
+        float density = getResources().getDisplayMetrics().density;
+        for (BluetoothDevice d : devices) {
+            View row = getLayoutInflater().inflate(R.layout.item_welcome_device, welcomeDeviceList, false);
+            FrameLayout iconBg = row.findViewById(R.id.welcome_device_icon_bg);
+            ImageView icon = row.findViewById(R.id.welcome_device_icon);
+            TextView nameView = row.findViewById(R.id.tv_welcome_device_name);
+            TextView subView = row.findViewById(R.id.tv_welcome_device_sub);
+            ImageView arrow = row.findViewById(R.id.iv_welcome_device_arrow);
+
+            String rawName = readBluetoothDeviceName(d);
+            String name = (rawName == null || rawName.trim().isEmpty()) ? "未知设备" : rawName.trim();
+            boolean featured = isX5sProName(name);
+            String address = "";
+            try {
+                address = d.getAddress();
+            } catch (Exception ignored) {
+            }
+            String sub = "已配对" + (address == null || address.isEmpty() ? "" : " · " + address);
+
+            nameView.setText(name);
+            subView.setText(sub);
+            if (featured) {
+                row.setBackgroundResource(R.drawable.bg_welcome_device_featured);
+                iconBg.setBackgroundResource(R.drawable.bg_welcome_icon_featured);
+                icon.setImageResource(R.drawable.ic_earbud);
+                icon.setColorFilter(themeColor(R.attr.m3OnPrimary));
+                nameView.setTextColor(themeColor(R.attr.m3OnPrimaryContainer));
+                subView.setTextColor(themeColor(R.attr.m3OnPrimaryContainer));
+                subView.setAlpha(0.76f);
+                arrow.setColorFilter(themeColor(R.attr.m3OnPrimaryContainer));
+            } else {
+                row.setBackgroundResource(R.drawable.bg_welcome_device);
+                iconBg.setBackgroundResource(R.drawable.bg_welcome_icon_normal);
+                icon.setImageResource(R.drawable.ic_bluetooth);
+                icon.setColorFilter(themeColor(R.attr.m3OnSecondaryContainer));
+                nameView.setTextColor(themeColor(R.attr.m3OnSurface));
+                subView.setTextColor(themeColor(R.attr.m3OnSurfaceVariant));
+                subView.setAlpha(1f);
+                arrow.setColorFilter(themeColor(R.attr.m3OnSurfaceVariant));
+            }
+            row.setContentDescription(name);
+
+            row.setOnClickListener(v -> completeWelcomeWithDevice(d));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.bottomMargin = Math.round(10 * density);
+            welcomeDeviceList.addView(row, lp);
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private void completeWelcomeWithDevice(BluetoothDevice device) {
+        if (welcomeCompleting || device == null) {
+            return;
+        }
+        if (welcomeMismatchDialog != null && welcomeMismatchDialog.isShowing()) {
+            return;
+        }
+        String rawName = readBluetoothDeviceName(device);
+        String name = (rawName == null || rawName.trim().isEmpty()) ? "未知设备" : rawName.trim();
+        if (isX5sProName(name)) {
+            acceptWelcomeDevice(device);
+            return;
+        }
+        welcomeMismatchDialog = new AlertDialog.Builder(this)
+                .setTitle("这好像不是X5s Pro")
+                .setMessage("确定" + name + "是你的X5s Pro吗？别担心，如果选错了可以长按主页右上角刷新按钮回来。")
+                .setNegativeButton("取消", (dialog, which) -> welcomeMismatchDialog = null)
+                .setPositiveButton("确定", (dialog, which) -> {
+                    welcomeMismatchDialog = null;
+                    acceptWelcomeDevice(device);
+                })
+                .setOnDismissListener(dialog -> welcomeMismatchDialog = null)
+                .show();
+    }
+
+    @SuppressLint("MissingPermission")
+    private void acceptWelcomeDevice(BluetoothDevice device) {
+        if (welcomeCompleting || device == null) {
+            return;
+        }
+        welcomeCompleting = true;
+        String address = null;
+        try {
+            address = device.getAddress();
+        } catch (Exception ignored) {
+        }
+        SharedPreferences.Editor editor = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+                .putBoolean(KEY_ONBOARDING_DONE, true);
+        if (address != null && !address.isEmpty()) {
+            editor.putString(KEY_LAST_ADDRESS, address);
+        }
+        editor.apply();
+        // 重新进入 onCreate：按已记住的设备自动连接并显示主界面
+        recreate();
+    }
+
+    /** 长按主页右上角刷新按钮：回到首次启动欢迎页，重新选择耳机。 */
+    private void returnToWelcome() {
+        if (flashInProgress) {
+            Toast.makeText(this, "刷写进行中，请等待完成或先取消", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+                .putBoolean(KEY_ONBOARDING_DONE, false).apply();
+        recreate();
+    }
+
+    private boolean isWelcomeNightMode() {
+        int mode = getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+        return mode == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    /** 欢迎页顶部大图标：跟随应用深浅模式选择白底/黑底配色，并在两套图标间轮换渐变。 */
+    private void setupWelcomeIconRotation() {
+        ivWelcomeIconWhite = findViewById(R.id.iv_welcome_icon_white);
+        ivWelcomeIconBlack = findViewById(R.id.iv_welcome_icon_black);
+        if (ivWelcomeIconWhite == null || ivWelcomeIconBlack == null) {
+            return;
+        }
+        boolean dark = isWelcomeNightMode();
+        ivWelcomeIconWhite.setImageResource(dark
+                ? R.drawable.ic_welcome_icon_white_dark
+                : R.drawable.ic_welcome_icon_white_light);
+        ivWelcomeIconBlack.setImageResource(dark
+                ? R.drawable.ic_welcome_icon_black_dark
+                : R.drawable.ic_welcome_icon_black_light);
+        ivWelcomeIconWhite.setAlpha(1f);
+        ivWelcomeIconBlack.setAlpha(0f);
+        startWelcomeIconRotation();
+    }
+
+    private void startWelcomeIconRotation() {
+        if (!welcomeMode || ivWelcomeIconWhite == null || ivWelcomeIconBlack == null) {
+            return;
+        }
+        mainHandler.removeCallbacks(welcomeIconSwitchTask);
+        mainHandler.postDelayed(welcomeIconSwitchTask, 1600L);
+    }
+
+    private void stopWelcomeIconRotation() {
+        mainHandler.removeCallbacks(welcomeIconSwitchTask);
+        if (welcomeIconAnimator != null) {
+            welcomeIconAnimator.removeAllUpdateListeners();
+            welcomeIconAnimator.removeAllListeners();
+            welcomeIconAnimator.cancel();
+            welcomeIconAnimator = null;
+        }
+    }
+
+    private void openWelcomeBluetoothSettings() {
+        try {
+            startActivity(new Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS));
+            return;
+        } catch (Exception ignored) {
+        }
+        try {
+            startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS));
+        } catch (Exception e) {
+            Toast.makeText(this, "无法打开系统蓝牙设置", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void openWelcomeAppSettings() {
+        try {
+            Intent intent = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.parse("package:" + getPackageName()));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+        } catch (Exception e) {
+            Toast.makeText(this, "无法打开应用设置", Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -1029,7 +2176,7 @@ public class MainActivity extends AppCompatActivity {
         for (BluetoothDevice d : devices) {
             Button b = new Button(this);
             b.setBackgroundResource(R.drawable.bg_chip);
-            b.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
+            b.setTextColor(themeColor(R.attr.m3OnSurface));
             b.setAllCaps(false);
             b.setTextSize(14);
             String name = d.getName();
@@ -1064,20 +2211,87 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * 断开后自动重连调度：只在前台进行，且一律有上限。
-     * 系统层仍连接耳机（串口可能被智慧空间临时占用）时按 3s/8s/15s 退避重试至多 12 次；
-     * 系统层也断开（耳机真的离线）时至多 10 次。全部失败转手动连接，后台不排任何重试。
+     * 检查手机系统层是否真的连着目标耳机（A2DP / HFP / GATT / LE Audio）。
+     * 系统蓝牙未连接耳机时返回 false；查询接口不可用时才退回 ACL 广播状态。
+     */
+    @SuppressLint("MissingPermission")
+    private boolean isSystemBluetoothConnected(BluetoothDevice device) {
+        if (device == null || !hasBtPermission()) {
+            systemConnected = false;
+            return false;
+        }
+        BluetoothManager bm = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
+        BluetoothAdapter adapter = bm != null ? bm.getAdapter() : null;
+        if (adapter == null || !adapter.isEnabled()) {
+            systemConnected = false;
+            return false;
+        }
+        boolean queried = false;
+        int[] profiles;
+        if (Build.VERSION.SDK_INT >= 33) {
+            profiles = new int[]{BluetoothProfile.A2DP, BluetoothProfile.HEADSET,
+                    BluetoothProfile.GATT, BluetoothProfile.GATT_SERVER, BluetoothProfile.LE_AUDIO};
+        } else {
+            profiles = new int[]{BluetoothProfile.A2DP, BluetoothProfile.HEADSET,
+                    BluetoothProfile.GATT, BluetoothProfile.GATT_SERVER};
+        }
+        try {
+            String address = device.getAddress();
+            for (int profile : profiles) {
+                try {
+                    List<BluetoothDevice> connected = bm.getConnectedDevices(profile);
+                    queried = true;
+                    if (connected != null) {
+                        for (BluetoothDevice d : connected) {
+                            if (address.equals(d.getAddress())) {
+                                systemConnected = true;
+                                systemConnectedAt = System.currentTimeMillis();
+                                return true;
+                            }
+                        }
+                    }
+                } catch (IllegalArgumentException ignored) {
+                    // 该机型没有这个 Profile，继续查下一个
+                }
+            }
+        } catch (SecurityException ignored) {
+            // 没有蓝牙权限时退回 ACL 广播状态
+        }
+        if (queried) {
+            // ACL_CONNECTED 刚触发时音频 Profile 可能晚几百毫秒才就绪，给短暂宽限期
+            if (Boolean.TRUE.equals(systemConnected)
+                    && System.currentTimeMillis() - systemConnectedAt < 4000L) {
+                return true;
+            }
+            systemConnected = false;
+            return false;
+        }
+        return Boolean.TRUE.equals(systemConnected);
+    }
+
+    /**
+     * 断开后自动重连调度：只在前台、且系统蓝牙确实连着目标耳机时才重试。
+     * 系统层未连接（耳机离线 / 在盒中 / 手机蓝牙未连耳机）不重连，直接显示未连接；
+     * 系统层仍连接但串口可能被官方 App 占用时，按 3s/8s/15s 退避重试至多 12 次。
      */
     private void scheduleAutoReconnect(String reason) {
         mainHandler.removeCallbacks(reconnectTask);
         if (target == null) {
-            bannerMsg = "未连接（" + reason + "）";
+            bannerMsg = null;
             updateUi();
+            return;
+        }
+        if (!isSystemBluetoothConnected(target)) {
+            // 手机系统压根没连上耳机：不做任何重连，直接回到「未连接耳机」
+            reconnectAttempts = 0;
+            bannerMsg = null;
+            updateUi();
+            appendLog("系统蓝牙未连接耳机，停止重连（" + reason + "）");
             return;
         }
         if (!inForeground) {
             // 后台不重试：进程可能长期被缓存，无限建链会持续耗电
-            bannerMsg = "未连接（" + reason + "），回到应用后自动重连";
+            bannerMsg = null;
             updateUi();
             return;
         }
@@ -1086,16 +2300,15 @@ public class MainActivity extends AppCompatActivity {
             long until = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                     .getLong(KEY_FLASH_REBOOT_UNTIL, 0L);
             long delay = Math.max(1000L, until - System.currentTimeMillis()) + 2000L;
-            bannerMsg = "耳机正在写入固件并重启，稍后自动重试一次";
+            bannerMsg = "设备重启中，稍后自动重试";
             updateUi();
             mainHandler.postDelayed(reconnectTask, delay);
             return;
         }
-        boolean systemOnline = systemConnected == null || systemConnected;
-        int cap = systemOnline ? RECONNECT_MAX_SYSTEM : RECONNECT_MAX_ATTEMPTS;
+        int cap = RECONNECT_MAX_SYSTEM;
         if (reconnectAttempts >= cap) {
             reconnectAttempts = 0;
-            bannerMsg = "自动重连失败（" + reason + "），请确认耳机开机并在附近后点「连接」";
+            bannerMsg = "自动重连失败，请确认耳机已开机";
             updateUi();
             appendLog("自动重连已达上限 " + cap + " 次，停止重试");
             return;
@@ -1104,13 +2317,7 @@ public class MainActivity extends AppCompatActivity {
         // 退避：前 3 次 3s，随后 8s，再往后 15s，避免长时间空转
         long delay = reconnectAttempts <= 3 ? RECONNECT_DELAY_MS
                 : reconnectAttempts <= 6 ? 8000L : 15000L;
-        if (systemOnline) {
-            bannerMsg = "耳机已连接（系统），串口通道暂不可用（可能被智慧空间占用），重试中 "
-                    + reconnectAttempts + "/" + cap;
-        } else {
-            bannerMsg = "耳机已断开（" + reason + "），自动重连中 "
-                    + reconnectAttempts + "/" + cap;
-        }
+        bannerMsg = "通道繁忙，重试中 " + reconnectAttempts + "/" + cap;
         updateUi();
         appendLog("耳机断开（" + reason + "），" + (delay / 1000) + "s 后重连（第 "
                 + reconnectAttempts + " 次）");
@@ -1121,6 +2328,20 @@ public class MainActivity extends AppCompatActivity {
         if (flashInProgress) {
             // 刷写中禁止新开连接：旧刷写线程会误把新连接当作原会话继续发 09 04
             Toast.makeText(this, "刷写进行中，请等待完成或先取消", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (device == null) {
+            return;
+        }
+        if (!isSystemBluetoothConnected(device)) {
+            // 系统蓝牙都没连上耳机时不尝试建链，直接展示未连接；等系统连上后 ACL 广播会自动触发连接
+            mainHandler.removeCallbacks(reconnectTask);
+            reconnectAttempts = 0;
+            target = device;
+            connecting = false;
+            bannerMsg = null;
+            updateBanner();
+            appendLog("系统蓝牙未连接耳机，暂不建立连接");
             return;
         }
         mainHandler.removeCallbacks(reconnectTask);
@@ -1195,11 +2416,24 @@ public class MainActivity extends AppCompatActivity {
                 }
                 boolean connected = BluetoothDevice.ACTION_ACL_CONNECTED.equals(intent.getAction());
                 systemConnected = connected;
+                if (connected) {
+                    systemConnectedAt = System.currentTimeMillis();
+                }
                 appendLog(connected ? "系统已连接耳机" : "系统已断开耳机");
-                if (connected && inForeground && !channel.isConnected() && !connecting) {
-                    // 系统刚连上而串口还没连上：立即触发一轮重连（后台不触发，省电）
+                if (!connected) {
+                    // 系统层已断开：取消正在等待的重连，横幅直接回到未连接
                     mainHandler.removeCallbacks(reconnectTask);
-                    mainHandler.post(reconnectTask);
+                    reconnectAttempts = 0;
+                    if (!channel.isConnected() && !connecting) {
+                        bannerMsg = null;
+                    }
+                    updateUi();
+                    return;
+                }
+                if (inForeground && !channel.isConnected() && !connecting) {
+                    // 系统刚连上而串口还没连上：稍等音频 Profile 就绪后触发一轮连接（后台不触发，省电）
+                    mainHandler.removeCallbacks(reconnectTask);
+                    mainHandler.postDelayed(reconnectTask, 300L);
                 }
                 updateUi();
             }
@@ -1293,11 +2527,18 @@ public class MainActivity extends AppCompatActivity {
         }
         String label = channel.isConnected() ? codecLabel : null;
         if (label == null) {
-            tvBannerCodec.setVisibility(View.GONE);
+            if (lastCodecBadge != null || tvBannerCodec.getVisibility() != View.GONE) {
+                lastCodecBadge = null;
+                tvBannerCodec.setVisibility(View.GONE);
+            }
             return;
         }
+        if (label.equals(lastCodecBadge) && tvBannerCodec.getVisibility() == View.VISIBLE) {
+            return;
+        }
+        lastCodecBadge = label;
         tvBannerCodec.setText(label);
-        tvBannerCodec.setTextColor(ContextCompat.getColor(this, R.color.accent_text));
+        tvBannerCodec.setTextColor(themeColor(R.attr.m3Primary));
         tvBannerCodec.setContentDescription(label + "，点击打开系统编码设置");
         tvBannerCodec.setVisibility(View.VISIBLE);
     }
@@ -1406,9 +2647,9 @@ public class MainActivity extends AppCompatActivity {
         }
         StringBuilder diag = new StringBuilder();
         EarbudCommands.parseAnc(payload, state, diag);
-        // 只要耳机回报的模式等于目标就结束「切换中」。
+        // 只要耳机回报的模式等于目标就结束切换指示。
         // 旧逻辑额外要求「本次帧改变了模式」，但耳机常先主动推送 2B 04 把状态更新掉，
-        // 随后 2B 2A 应答里模式已等于目标 → 条件不成立，提示就一直卡在「切换中…」。
+        // 随后 2B 2A 应答里模式已等于目标 → 条件不成立，切换指示就一直卡住。
         if (pendingAnc >= 0 && state.ancMode == pendingAnc) {
             pendingAnc = -1;
             ancHintMsg = null;
@@ -1467,7 +2708,16 @@ public class MainActivity extends AppCompatActivity {
         if (diag.length() > 0) {
             appendLog("[RX 解析] " + diag.toString().replace("\n", " | "));
         }
-        updateUi();
+        requestUiUpdate();
+    }
+
+    /** 把同一轮事件循环里的多帧状态变化合并成一次整页刷新，避免连续收帧时掉帧。 */
+    private void requestUiUpdate() {
+        if (uiUpdatePosted) {
+            return;
+        }
+        uiUpdatePosted = true;
+        mainHandler.post(uiUpdateTask);
     }
 
     private void refresh() {
@@ -1516,12 +2766,22 @@ public class MainActivity extends AppCompatActivity {
         channel.sendRaw(EarbudCommands.identityFrame());
         sendStateQueries();
         readAllSettings(0);
-        if (target != null) {
-            int b = com.myx5spro.control.proto.BatteryReader.queryDeviceBattery(target);
-            if (b >= 0) {
-                state.batteryLeft = b;
-                state.batteryRight = b;
-            }
+        final BluetoothDevice batteryTarget = target;
+        if (batteryTarget != null) {
+            // getBatteryLevel 是 Binder 调用，放到后台线程，避免刷新时阻塞主线程
+            ioExecutor.execute(() -> {
+                int b = com.myx5spro.control.proto.BatteryReader.queryDeviceBattery(batteryTarget);
+                if (b >= 0) {
+                    mainHandler.post(() -> {
+                        if (isFinishing() || isDestroyed() || !channel.isConnected()) {
+                            return;
+                        }
+                        state.batteryLeft = b;
+                        state.batteryRight = b;
+                        updateUi();
+                    });
+                }
+            });
         }
         updateUi();
     }
@@ -1683,6 +2943,9 @@ public class MainActivity extends AppCompatActivity {
         }
         tvAutoResumeState.setText(autoResumePlayback ? "已开启" : "已关闭");
         tvAutoResumeState.setSelected(autoResumePlayback);
+        if (swAutoResume != null) {
+            swAutoResume.setChecked(autoResumePlayback);
+        }
     }
 
     // ------------------------------------------------------------ 桌面长按快捷菜单
@@ -1694,15 +2957,26 @@ public class MainActivity extends AppCompatActivity {
         }
         tvShortcutsState.setText(shortcutsEnabled ? "已开启" : "已关闭");
         tvShortcutsState.setSelected(shortcutsEnabled);
+        if (swShortcuts != null) {
+            swShortcuts.setChecked(shortcutsEnabled);
+        }
         if (!shortcutsEnabled && tvShortcutsHint != null) {
-            tvShortcutsHint.setText("已关闭，长按桌面图标不再显示快捷菜单");
+            setTextIfChanged(tvShortcutsHint, "");
+            tvShortcutsHint.setVisibility(View.GONE);
         }
     }
 
     /** 设置页开关下方的状态提示：直接把发布结果告诉用户，便于判断桌面为何没有菜单。 */
     private void setShortcutsHint(String text) {
-        if (tvShortcutsHint != null) {
+        if (tvShortcutsHint == null) {
+            return;
+        }
+        if (text == null || text.isEmpty()) {
+            setTextIfChanged(tvShortcutsHint, "");
+            tvShortcutsHint.setVisibility(View.GONE);
+        } else {
             setTextIfChanged(tvShortcutsHint, text);
+            tvShortcutsHint.setVisibility(View.VISIBLE);
         }
     }
 
@@ -1745,7 +3019,7 @@ public class MainActivity extends AppCompatActivity {
             }
             if (sm.getMaxShortcutCountPerActivity() <= 0) {
                 appendLog("当前系统不支持应用快捷方式（上限 0），长按菜单不可用");
-                setShortcutsHint("当前系统不支持应用快捷方式，长按菜单不可用");
+                setShortcutsHint("当前系统不支持桌面快捷菜单");
                 return;
             }
             // setDynamicShortcuts 会整体替换本应用的动态快捷方式，无需先删再建
@@ -1763,15 +3037,13 @@ public class MainActivity extends AppCompatActivity {
                 sm.setDynamicShortcuts(shortcuts);
                 shortcutsBoundToAlias = false;
             }
-            String target = activity == null ? "系统默认入口"
-                    : ICON_NAMES[iconStyleIndex(iconStyle)];
-            setShortcutsHint("已发布 3 个快捷方式（绑定 " + target + "），长按该图标即可看到");
+            setShortcutsHint("");
             appendLog("长按菜单已发布 " + shortcuts.size() + " 项到 "
                     + (activity == null ? "包级" : activity.getClassName())
                     + "（系统上限 " + sm.getMaxShortcutCountPerActivity() + "）");
         } catch (RuntimeException e) {
             appendLog("发布长按菜单失败: " + e.getMessage());
-            setShortcutsHint("发布失败：" + e.getMessage());
+            setShortcutsHint("桌面快捷菜单发布失败");
         }
     }
 
@@ -1779,45 +3051,64 @@ public class MainActivity extends AppCompatActivity {
      * 回到前台时自愈：已开启但动态快捷方式缺失 / 数量不对 / 绑定到了旧图标别名，就重新发布。
      * 只做检查，不每次都重发，避免桌面长按菜单闪动。
      */
-    private void ensureShortcutsPublished() {
+    private void ensureShortcutsPublishedAsync() {
         if (!shortcutsEnabled) {
             return;
         }
-        ShortcutManager sm = getSystemService(ShortcutManager.class);
-        if (sm == null) {
-            return;
-        }
-        try {
-            List<ShortcutInfo> current = sm.getDynamicShortcuts();
-            ComponentName expected = shortcutsBoundToAlias ? enabledLauncherComponent() : null;
-            boolean ok = current.size() == 3;
-            if (ok && expected != null) {
-                for (ShortcutInfo info : current) {
-                    if (!expected.equals(info.getActivity())) {
-                        ok = false;
-                        break;
+        final Context app = getApplicationContext();
+        final boolean bound = shortcutsBoundToAlias;
+        ioExecutor.execute(() -> {
+            boolean needPublish = false;
+            String error = null;
+            try {
+                ShortcutManager sm = app.getSystemService(ShortcutManager.class);
+                if (sm != null) {
+                    List<ShortcutInfo> current = sm.getDynamicShortcuts();
+                    ComponentName expected = bound ? enabledLauncherComponent(app) : null;
+                    boolean ok = current.size() == 3;
+                    if (ok && expected != null) {
+                        for (ShortcutInfo info : current) {
+                            if (!expected.equals(info.getActivity())) {
+                                ok = false;
+                                break;
+                            }
+                        }
                     }
+                    needPublish = !ok;
                 }
+            } catch (RuntimeException e) {
+                error = e.getMessage();
             }
-            if (!ok) {
-                appendLog("检测到长按菜单缺失或绑定过期，重新发布");
-                applyShortcutState();
-            }
-        } catch (RuntimeException e) {
-            appendLog("检查长按菜单状态失败: " + e.getMessage());
-        }
+            final boolean publish = needPublish;
+            final String err = error;
+            mainHandler.post(() -> {
+                if (!inForeground || isFinishing() || isDestroyed()) {
+                    return;
+                }
+                if (err != null) {
+                    appendLog("检查长按菜单状态失败: " + err);
+                } else if (publish) {
+                    appendLog("检测到长按菜单缺失或绑定过期，重新发布");
+                    applyShortcutState();
+                }
+            });
+        });
     }
 
     /** 当前启用的桌面图标别名组件（长按菜单挂载到它上面）。 */
     private ComponentName enabledLauncherComponent() {
-        PackageManager pm = getPackageManager();
+        return enabledLauncherComponent(this);
+    }
+
+    private static ComponentName enabledLauncherComponent(Context ctx) {
+        PackageManager pm = ctx.getPackageManager();
         for (int i = 0; i < ICON_ALIASES.length; i++) {
-            int state = pm.getComponentEnabledSetting(new ComponentName(this, ICON_ALIASES[i]));
+            int state = pm.getComponentEnabledSetting(new ComponentName(ctx, ICON_ALIASES[i]));
             boolean enabled = state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
                     || (state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
                     && i == ICON_DEFAULT_INDEX);
             if (enabled) {
-                return new ComponentName(this, ICON_ALIASES[i]);
+                return new ComponentName(ctx, ICON_ALIASES[i]);
             }
         }
         return null;
@@ -1864,7 +3155,7 @@ public class MainActivity extends AppCompatActivity {
         }
         if (flashInProgress) {
             // 刷写期间任何 2B 命令都可能插进 09 04 数据流，直接忽略
-            appendLog("[刷机] 刷写期间忽略桌面快捷方式请求");
+            appendLog("[刷机] 刷写期间忽略桌面快捷菜单请求");
             return;
         }
         int mode;
@@ -1936,6 +3227,60 @@ public class MainActivity extends AppCompatActivity {
         tvThemeModeState.setSelected(themeMode != THEME_SYSTEM);
     }
 
+    /** 设置配色：松石绿（默认）/ 经典紫 / 跟随系统取色（需重建界面应用对应 Overlay）。 */
+    private void setColorMode(int mode) {
+        if (mode == COLOR_DYNAMIC && Build.VERSION.SDK_INT < 31) {
+            Toast.makeText(this, "跟随系统取色需要 Android 12 及以上", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (mode != COLOR_TURQUOISE && mode != COLOR_PURPLE && mode != COLOR_DYNAMIC) {
+            return;
+        }
+        if (mode == colorMode) {
+            return;
+        }
+        colorMode = mode;
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+                .putInt(KEY_COLOR_MODE, mode)
+                .putBoolean(KEY_DYNAMIC_COLOR, mode == COLOR_DYNAMIC)
+                .apply();
+        appendLog("配色: " + colorModeName(mode));
+        renderColorMode();
+        recreate();
+    }
+
+    /** 配色方案的显示名称。 */
+    private String colorModeName(int mode) {
+        if (mode == COLOR_PURPLE) {
+            return "经典紫";
+        }
+        if (mode == COLOR_DYNAMIC) {
+            return "跟随系统取色";
+        }
+        return "松石绿";
+    }
+
+    /** 颜色设置行的当前值文案。 */
+    private void renderColorMode() {
+        if (tvColorModeState == null) {
+            return;
+        }
+        tvColorModeState.setText(colorModeName(colorMode));
+        tvColorModeState.setSelected(colorMode != COLOR_TURQUOISE);
+    }
+
+    /** 解析当前主题（含动态色 Overlay）下的语义颜色属性。 */
+    private int themeColor(int attr) {
+        TypedValue tv = new TypedValue();
+        if (!getTheme().resolveAttribute(attr, tv, true)) {
+            return Color.GRAY;
+        }
+        if (tv.resourceId != 0) {
+            return ContextCompat.getColor(this, tv.resourceId);
+        }
+        return tv.data;
+    }
+
     /** 兼容旧版只有白色 / 黑色两种图标时保存的偏好值。 */
     private String normalizeIconStyle(String style) {
         if ("white".equals(style)) {
@@ -1969,8 +3314,8 @@ public class MainActivity extends AppCompatActivity {
         for (int i = 0; i < ICON_STYLES.length; i++) {
             boolean selected = ICON_STYLES[i].equals(iconStyle);
             iconRows[i].setSelected(selected);
-            iconLabels[i].setTextColor(ContextCompat.getColor(this,
-                    selected ? R.color.accent_text : R.color.text_secondary));
+            iconLabels[i].setTextColor(themeColor(selected
+                    ? R.attr.m3Primary : R.attr.m3OnSurfaceVariant));
         }
     }
 
@@ -2271,14 +3616,122 @@ public class MainActivity extends AppCompatActivity {
                 break;
             }
         }
-        new AlertDialog.Builder(this)
-                .setTitle(title)
-                .setSingleChoiceItems(names, checked, (dialog, which) -> {
-                    dialog.dismiss();
-                    onPick.accept(values[which]);
-                })
-                .setNegativeButton("取消", null)
-                .show();
+        final int checkedIndex = checked;
+        final Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        float density = getResources().getDisplayMetrics().density;
+        int padH = (int) (24 * density);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(themeColor(R.attr.m3SurfaceContainerLow));
+        float corner = 28 * density;
+        bg.setCornerRadii(new float[]{corner, corner, corner, corner, 0, 0, 0, 0});
+        root.setBackground(bg);
+        root.setPadding(padH, (int) (12 * density), padH, (int) (20 * density));
+
+        View handle = new View(this);
+        GradientDrawable handleBg = new GradientDrawable();
+        handleBg.setColor(themeColor(R.attr.m3OutlineVariant));
+        handleBg.setCornerRadius(2 * density);
+        handle.setBackground(handleBg);
+        LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(
+                (int) (32 * density), (int) (4 * density));
+        handleLp.gravity = Gravity.CENTER_HORIZONTAL;
+        handleLp.bottomMargin = (int) (14 * density);
+        root.addView(handle, handleLp);
+
+        TextView titleView = new TextView(this);
+        titleView.setText(title);
+        titleView.setTextColor(themeColor(R.attr.m3OnSurface));
+        titleView.setTextSize(20);
+        titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        titleView.setPadding(0, 0, 0, (int) (8 * density));
+        root.addView(titleView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        for (int i = 0; i < names.length; i++) {
+            final int index = i;
+            boolean selected = i == checkedIndex;
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight((int) (56 * density));
+            row.setPadding(0, (int) (12 * density), 0, (int) (12 * density));
+            row.setBackgroundResource(R.drawable.bg_m3_row_ripple);
+            row.setClickable(true);
+            row.setFocusable(true);
+
+            TextView radio = new TextView(this);
+            radio.setText(selected ? "●" : "○");
+            radio.setTextSize(17);
+            radio.setTextColor(themeColor(selected
+                    ? R.attr.m3Primary : R.attr.m3OnSurfaceVariant));
+            radio.setGravity(Gravity.CENTER_VERTICAL);
+            row.addView(radio, new LinearLayout.LayoutParams(
+                    (int) (32 * density), ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            TextView name = new TextView(this);
+            name.setText(names[i]);
+            name.setTextSize(16);
+            name.setTextColor(themeColor(R.attr.m3OnSurface));
+            name.setSingleLine(false);
+            row.addView(name, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            if (selected) {
+                TextView check = new TextView(this);
+                check.setText("✓");
+                check.setTextSize(17);
+                check.setTextColor(themeColor(R.attr.m3Primary));
+                row.addView(check, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
+
+            row.setOnClickListener(v -> {
+                dialog.dismiss();
+                onPick.accept(values[index]);
+            });
+            root.addView(row, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+
+        TextView cancel = new TextView(this);
+        cancel.setText("取消");
+        cancel.setTextSize(14);
+        cancel.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        cancel.setTextColor(themeColor(R.attr.m3Primary));
+        cancel.setGravity(Gravity.CENTER);
+        cancel.setPadding((int) (16 * density), (int) (10 * density),
+                (int) (16 * density), (int) (10 * density));
+        cancel.setBackgroundResource(R.drawable.bg_icon_button);
+        cancel.setClickable(true);
+        cancel.setOnClickListener(v -> dialog.dismiss());
+        LinearLayout.LayoutParams cancelLp = new LinearLayout.LayoutParams(
+                (int) (88 * density), ViewGroup.LayoutParams.WRAP_CONTENT);
+        cancelLp.gravity = Gravity.END;
+        cancelLp.topMargin = (int) (8 * density);
+        root.addView(cancel, cancelLp);
+
+        dialog.setContentView(root);
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            WindowManager.LayoutParams lp = dialog.getWindow().getAttributes();
+            lp.width = WindowManager.LayoutParams.MATCH_PARENT;
+            lp.height = WindowManager.LayoutParams.WRAP_CONTENT;
+            lp.gravity = Gravity.BOTTOM;
+            lp.dimAmount = 0.35f;
+            lp.windowAnimations = R.style.Widget_Earbuds_BottomSheetAnimation;
+            dialog.getWindow().setAttributes(lp);
+        }
+        dialog.setCanceledOnTouchOutside(true);
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setLayout(WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.WRAP_CONTENT);
+        }
     }
 
     private void pickPinchTwice(final boolean left) {
@@ -2338,20 +3791,24 @@ public class MainActivity extends AppCompatActivity {
 
     // ------------------------------------------------------------ 固件刷机
 
-    /** 构建版本列表：一行一个固件，点击选中并展开官方更新日志。 */
+    /** 首次进入固件页时才构建版本列表，减少启动时的布局与资源开销。 */
+    private void ensureFirmwareListBuilt() {
+        if (firmwareRows.isEmpty()) {
+            buildFirmwareList();
+        }
+    }
+
+    /** 构建版本胶囊：三个内置版本横排，点选后在下方显示对应更新日志。 */
     private void buildFirmwareList() {
         flashVersionList.removeAllViews();
         firmwareRows.clear();
-        firmwareBadges.clear();
+        firmwareChangelogs.clear();
         android.view.LayoutInflater inflater = android.view.LayoutInflater.from(this);
+        float density = getResources().getDisplayMetrics().density;
         for (FirmwareCatalog.Entry entry : firmwareEntries) {
             View item = inflater.inflate(R.layout.item_firmware_version, flashVersionList, false);
             TextView tvVersion = item.findViewById(R.id.tv_item_version);
-            TextView tvMeta = item.findViewById(R.id.tv_item_meta);
-            TextView badge = item.findViewById(R.id.tv_item_badge);
-            TextView tvLog = item.findViewById(R.id.tv_item_changelog);
-            tvVersion.setText("版本 " + entry.version);
-            tvMeta.setText("构建 " + entry.buildDate + " · " + entry.sizeText());
+            tvVersion.setText(entry.version);
             List<String> lines = FirmwareCatalog.changelog(this, entry);
             StringBuilder sb = new StringBuilder();
             for (String line : lines) {
@@ -2360,37 +3817,29 @@ public class MainActivity extends AppCompatActivity {
                 }
                 sb.append(line);
             }
-            tvLog.setText(sb.length() == 0 ? "该版本未提供更新日志" : sb.toString());
+            firmwareChangelogs.put(entry.version,
+                    sb.length() == 0 ? "该版本未提供更新日志" : sb.toString());
             item.setOnClickListener(v -> selectFirmware(entry));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    0, Math.round(40f * density), 1f);
+            lp.rightMargin = Math.round(8f * density);
+            flashVersionList.addView(item, lp);
             firmwareRows.put(entry.version, item);
-            firmwareBadges.put(entry.version, badge);
-            flashVersionList.addView(item);
         }
         renderFlashPage();
     }
 
-    /** 选中版本：只展开当前选中项的更新日志；再次点击同一项可收起。 */
+    /** 选中内置版本：高亮对应胶囊，下方更新日志随之切换。 */
     private void selectFirmware(FirmwareCatalog.Entry entry) {
         if (flashInProgress) {
             return;
         }
-        boolean same = selectedFirmware != null && selectedFirmware.version.equals(entry.version);
         selectedFirmware = entry;
-        for (Map.Entry<String, View> e : firmwareRows.entrySet()) {
-            View row = e.getValue();
-            boolean selected = e.getKey().equals(entry.version);
-            row.setSelected(selected);
-            TextView expand = row.findViewById(R.id.tv_item_expand);
-            View box = row.findViewById(R.id.item_changelog_box);
-            boolean open = selected && (!same || box.getVisibility() != View.VISIBLE);
-            box.setVisibility(open ? View.VISIBLE : View.GONE);
-            expand.setText(open ? "收起官方更新日志 ▴" : "查看官方更新日志 ▾");
-        }
         renderCustomRow();
         renderFlashPage();
     }
 
-    /** 渲染刷机页：设备信息、各版本状态徽标、目标版本与按钮可用性。 */
+    /** 渲染刷机页：胶囊选中态、所选固件日志、提示与按钮/进度状态。 */
     private void renderFlashPage() {
         if (pageFlash == null) {
             return;
@@ -2398,56 +3847,75 @@ public class MainActivity extends AppCompatActivity {
         boolean connected = channel.isConnected();
         String current = state.firmwareVersion;
 
-        if (connected) {
-            tvFlashDevice.setText(state.deviceName != null && state.deviceName.length() > 0
-                    ? state.deviceName : "耳机已连接");
-        } else {
-            tvFlashDevice.setText("未连接");
+        for (Map.Entry<String, View> e : firmwareRows.entrySet()) {
+            boolean selected = selectedFirmware != null && !selectedFirmware.custom
+                    && e.getKey().equals(selectedFirmware.version);
+            e.getValue().setSelected(selected);
         }
-        StringBuilder cur = new StringBuilder();
-        if (current == null || current.isEmpty()) {
-            cur.append("当前固件未读取");
-            cur.append(connected ? " · 正在读取…" : " · 请先连接耳机");
-        } else {
-            cur.append(connected ? "当前固件 " : "上次读取 ");
-            cur.append(current);
-        }
-        tvFlashCurrent.setText(cur.toString());
-
-        for (FirmwareCatalog.Entry entry : firmwareEntries) {
-            TextView badge = firmwareBadges.get(entry.version);
-            if (badge == null) {
-                continue;
-            }
-            String text;
-            boolean isCurrent = false;
-            if (current == null || current.isEmpty()) {
-                text = "待读取";
-            } else {
-                int cmp = FirmwareCatalog.compareVersion(entry.version, current);
-                if (cmp == 0) {
-                    text = "当前版本";
-                    isCurrent = true;
-                } else if (cmp > 0) {
-                    text = "可升级";
-                } else {
-                    text = "降级";
-                }
-            }
-            badge.setText(text);
-            badge.setTextColor(ContextCompat.getColor(this,
-                    isCurrent ? R.color.accent_text : R.color.text_secondary));
-            badge.setBackgroundResource(isCurrent
-                    ? R.drawable.bg_flash_badge_accent : R.drawable.bg_flash_badge);
+        if (rowCustomFirmware != null) {
+            rowCustomFirmware.setSelected(selectedFirmware != null && selectedFirmware.custom);
         }
 
-        boolean crossMajor = false;
         if (selectedFirmware == null) {
             tvFlashTarget.setText("尚未选择版本");
+            tvFlashLogBadge.setVisibility(View.GONE);
+            tvFlashLogMeta.setText("");
+            tvFlashLogContent.setText("点击上方版本胶囊查看更新日志，或点「+」选择自定义固件");
         } else {
             tvFlashTarget.setText("目标版本 " + (selectedFirmware.hasVersion()
                     ? selectedFirmware.version
                     : "未知 · " + selectedFirmware.fileName));
+            if (selectedFirmware.custom) {
+                tvFlashLogBadge.setText("自定义");
+                tvFlashLogBadge.setTextColor(themeColor(R.attr.m3OnPrimary));
+                tvFlashLogBadge.setBackgroundResource(R.drawable.bg_flash_badge_accent);
+                tvFlashLogBadge.setVisibility(View.VISIBLE);
+                StringBuilder meta = new StringBuilder();
+                meta.append("构建 ").append(selectedFirmware.buildDate)
+                        .append(" · ").append(formatSize(selectedFirmware.fileSize));
+                if (selectedFirmware.sha256 != null && !selectedFirmware.sha256.isEmpty()) {
+                    meta.append(" · SHA-256 ").append(shortSha(selectedFirmware.sha256));
+                }
+                tvFlashLogMeta.setText(meta.toString());
+                StringBuilder content = new StringBuilder();
+                content.append("文件：").append(selectedFirmware.fileName);
+                content.append("\n\n该文件由你自行提供，未与官方 CDN 校验过；格式自检只保证文件结构完整，不能保证内容适合当前耳机。");
+                if (!selectedFirmware.hasVersion()) {
+                    content.append("\n\n未能从文件名识别版本号，无法校验是否跨大版本，请自行确认来源。");
+                }
+                tvFlashLogContent.setText(content.toString());
+            } else {
+                boolean isCurrent = false;
+                String badgeText;
+                if (current == null || current.isEmpty()) {
+                    badgeText = "待读取";
+                } else {
+                    int cmp = FirmwareCatalog.compareVersion(selectedFirmware.version, current);
+                    if (cmp == 0) {
+                        badgeText = "当前版本";
+                        isCurrent = true;
+                    } else if (cmp > 0) {
+                        badgeText = "可升级";
+                    } else {
+                        badgeText = "降级";
+                    }
+                }
+                tvFlashLogBadge.setText(badgeText);
+                tvFlashLogBadge.setTextColor(themeColor(isCurrent
+                        ? R.attr.m3OnPrimary : R.attr.m3OnSurfaceVariant));
+                tvFlashLogBadge.setBackgroundResource(isCurrent
+                        ? R.drawable.bg_flash_badge_accent : R.drawable.bg_flash_badge);
+                tvFlashLogBadge.setVisibility(View.VISIBLE);
+                tvFlashLogMeta.setText("构建 " + selectedFirmware.buildDate
+                        + " · " + selectedFirmware.sizeText());
+                String log = firmwareChangelogs.get(selectedFirmware.version);
+                tvFlashLogContent.setText(log == null || log.isEmpty()
+                        ? "该版本未提供更新日志" : log);
+            }
+        }
+
+        boolean crossMajor = false;
+        if (selectedFirmware != null) {
             crossMajor = current != null && !current.isEmpty()
                     && selectedFirmware.hasVersion()
                     && FirmwareCatalog.crossMajor(selectedFirmware.version, current);
@@ -2488,6 +3956,9 @@ public class MainActivity extends AppCompatActivity {
         btnFlashStart.setEnabled(canStart);
         btnFlashStart.setAlpha(canStart ? 1f : 0.45f);
         btnFlashStart.setText(flashInProgress ? "刷写进行中…" : "开始刷入");
+        // 刷写中：开始按钮所在位置切换为进度条；结束/取消后恢复按钮
+        btnFlashStart.setVisibility(flashInProgress ? View.GONE : View.VISIBLE);
+        flashProgressBox.setVisibility(flashInProgress ? View.VISIBLE : View.GONE);
     }
 
     /** 仅支持 X5s Pro（prodId=USFY）；prodId 是身份帧 tag5，连接后即读取。 */
@@ -2780,6 +4251,7 @@ public class MainActivity extends AppCompatActivity {
             tvFlashDetail.setText("约 20–30 秒后回主页点「连接」核对版本");
             appendLog("[刷机] 校验通过，等待耳机重启");
             channel.disconnect();
+            renderFlashPage();
             new AlertDialog.Builder(this)
                     .setTitle("写入已开始")
                     .setMessage("固件已通过耳机校验，设备正在写入并会自动重启。\n\n"
@@ -2950,7 +4422,10 @@ public class MainActivity extends AppCompatActivity {
 
     /** 读取并校验所选文件；校验在后台线程完成，避免主线程读大文件卡顿。 */
     private void loadCustomFirmware(android.net.Uri uri) {
-        tvCustomMeta.setText("正在读取并校验文件…");
+        tvFlashTarget.setText("自定义固件");
+        tvFlashLogBadge.setVisibility(View.GONE);
+        tvFlashLogMeta.setText("");
+        tvFlashLogContent.setText("正在读取并校验文件…");
         new Thread(() -> {
             String name = displayName(uri);
             byte[] bytes;
@@ -2958,7 +4433,7 @@ public class MainActivity extends AppCompatActivity {
                 bytes = readUri(uri);
             } catch (Exception e) {
                 mainHandler.post(() -> {
-                    renderCustomRow();
+                    renderFlashPage();
                     Toast.makeText(this, "读取文件失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
                 });
                 return;
@@ -2966,7 +4441,7 @@ public class MainActivity extends AppCompatActivity {
             FirmwareCatalog.HeaderInfo info = FirmwareCatalog.parseHeader(bytes);
             if (!info.valid) {
                 mainHandler.post(() -> {
-                    renderCustomRow();
+                    renderFlashPage();
                     new AlertDialog.Builder(this)
                             .setTitle("无法使用该文件")
                             .setMessage(info.error + "\n\n请选择官方 CDN 下载的原始 .bin（742 字节 App 头 + 固件体），"
@@ -2998,17 +4473,9 @@ public class MainActivity extends AppCompatActivity {
         }, "FirmwarePick").start();
     }
 
-    /** 选中自定义固件：清掉内置版本行的选中态。 */
+    /** 选中自定义固件：清掉内置版本胶囊的选中态，并刷新「+」胶囊高亮。 */
     private void selectCustomFirmware() {
         selectedFirmware = customFirmwareEntry;
-        for (Map.Entry<String, View> e : firmwareRows.entrySet()) {
-            View row = e.getValue();
-            row.setSelected(false);
-            View box = row.findViewById(R.id.item_changelog_box);
-            box.setVisibility(View.GONE);
-            TextView expand = row.findViewById(R.id.tv_item_expand);
-            expand.setText("查看官方更新日志 ▾");
-        }
         renderCustomRow();
         renderFlashPage();
     }
@@ -3024,34 +4491,22 @@ public class MainActivity extends AppCompatActivity {
         renderFlashPage();
     }
 
-    /** 刷新自定义固件行的标题、说明与徽标。 */
+    /** 刷新自定义固件「+」胶囊的选中态与无障碍描述。 */
     private void renderCustomRow() {
         if (rowCustomFirmware == null) {
             return;
         }
-        if (customFirmwareEntry == null) {
-            tvCustomTitle.setText("从文件选择固件…");
-            tvCustomMeta.setText("支持官方 CDN 原始 .bin（742 字节头 + 固件体），选定后自检格式");
-            tvCustomBadge.setVisibility(View.GONE);
-            return;
-        }
-        FirmwareCatalog.Entry e = customFirmwareEntry;
-        tvCustomTitle.setText(e.fileName);
-        StringBuilder meta = new StringBuilder();
-        meta.append("构建 ").append(e.buildDate)
-                .append(" · ").append(formatSize(e.fileSize))
-                .append(" · SHA-256 ").append(shortSha(e.sha256));
-        if (!e.hasVersion()) {
-            meta.append("\n未能从文件名识别版本号，将无法做跨大版本校验");
-        }
-        tvCustomMeta.setText(meta.toString());
         boolean selected = selectedFirmware != null && selectedFirmware.custom;
-        tvCustomBadge.setText(selected ? "已选中" : "待选择");
-        tvCustomBadge.setTextColor(ContextCompat.getColor(this,
-                selected ? R.color.accent_text : R.color.text_secondary));
-        tvCustomBadge.setBackgroundResource(selected
-                ? R.drawable.bg_flash_badge_accent : R.drawable.bg_flash_badge);
-        tvCustomBadge.setVisibility(View.VISIBLE);
+        rowCustomFirmware.setSelected(selected);
+        if (customFirmwareEntry == null) {
+            rowCustomFirmware.setContentDescription("选择自定义固件");
+        } else if (selected) {
+            rowCustomFirmware.setContentDescription(
+                    "已选择自定义固件 " + customFirmwareEntry.fileName + "，点击可重新选择或移除");
+        } else {
+            rowCustomFirmware.setContentDescription(
+                    "选择自定义固件（当前已载入 " + customFirmwareEntry.fileName + "）");
+        }
     }
 
     private static String shortSha(String sha) {
@@ -3164,56 +4619,74 @@ public class MainActivity extends AppCompatActivity {
         updateBanner();
 
         // 电量三列
-        renderBattery(tvBatLeft, barBatLeft, tvBatLeftState, state.batteryLeft, state.chargingLeft);
-        renderBattery(tvBatRight, barBatRight, tvBatRightState, state.batteryRight, state.chargingRight);
-        renderBattery(tvBatCase, barBatCase, tvBatCaseState, state.batteryCase, state.chargingCase);
+        renderBattery(tvBatLeft, barBatLeft, state.batteryLeft);
+        renderBattery(tvBatRight, barBatRight, state.batteryRight);
+        renderBattery(tvBatCase, barBatCase, state.batteryCase);
 
         // 降噪分段主控
-        segAncOff.setSelected(state.ancMode == EarbudCommands.ANC_OFF);
-        segAncOn.setSelected(state.ancMode == EarbudCommands.ANC_ON);
-        segAncTrans.setSelected(state.ancMode == EarbudCommands.ANC_TRANSPARENCY);
-        rowAncLevel.setVisibility(
-                state.ancMode == EarbudCommands.ANC_ON ? View.VISIBLE : View.GONE);
-        chipLevelSmart.setSelected(state.ancLevel == EarbudCommands.LEVEL_SMART);
-        chipLevelLight.setSelected(state.ancLevel == EarbudCommands.LEVEL_LIGHT);
-        chipLevelMedium.setSelected(state.ancLevel == EarbudCommands.LEVEL_MEDIUM);
-        chipLevelDeep.setSelected(state.ancLevel == EarbudCommands.LEVEL_DEEP);
+        applyChoiceSelected(segAncOff, state.ancMode == EarbudCommands.ANC_OFF);
+        applyChoiceSelected(segAncOn, state.ancMode == EarbudCommands.ANC_ON);
+        applyChoiceSelected(segAncTrans, state.ancMode == EarbudCommands.ANC_TRANSPARENCY);
+        setAncLevelExpanded(state.ancMode == EarbudCommands.ANC_ON);
+        applyChoiceSelected(chipLevelSmart, state.ancLevel == EarbudCommands.LEVEL_SMART);
+        applyChoiceSelected(chipLevelLight, state.ancLevel == EarbudCommands.LEVEL_LIGHT);
+        applyChoiceSelected(chipLevelMedium, state.ancLevel == EarbudCommands.LEVEL_MEDIUM);
+        applyChoiceSelected(chipLevelDeep, state.ancLevel == EarbudCommands.LEVEL_DEEP);
+        renderAncCardIcon();
+        setVisibleAnimated(pbAncSwitch, pendingAnc >= 0);
         if (ancHintMsg != null) {
             setTextIfChanged(tvAncHint, ancHintMsg);
-        } else if (pendingAnc >= 0) {
-            setTextIfChanged(tvAncHint, "切换中…");
+            setVisibleAnimated(tvAncHint, true);
         } else if (!channel.isConnected()) {
             setTextIfChanged(tvAncHint, "连接耳机后可用");
+            setVisibleAnimated(tvAncHint, true);
         } else {
+            // 没有副文案时直接隐藏，避免占位把「降噪」标题顶高，保持与「音效」标题垂直居中一致
             setTextIfChanged(tvAncHint, "");
+            setVisibleAnimated(tvAncHint, false);
         }
 
         // 音效
-        chipEqStd.setSelected(state.eqLevel == EarbudCommands.EQ_STANDARD);
-        chipEqBass.setSelected(state.eqLevel == EarbudCommands.EQ_BASS);
-        chipEqTreble.setSelected(state.eqLevel == EarbudCommands.EQ_TREBLE);
+        applyChoiceSelected(chipEqStd, state.eqLevel == EarbudCommands.EQ_STANDARD);
+        applyChoiceSelected(chipEqBass, state.eqLevel == EarbudCommands.EQ_BASS);
+        applyChoiceSelected(chipEqTreble, state.eqLevel == EarbudCommands.EQ_TREBLE);
         setToggle(tvLdacState, state.ldacOn);
+        if (swLdac != null) {
+            boolean known = state.ldacOn >= 0;
+            swLdac.setEnabled(known);
+            swLdac.setChecked(known && state.ldacOn == EarbudCommands.SWITCH_ON);
+        }
         if (state.ldacOn == EarbudCommands.SWITCH_ON) {
             // 与官方一致：LDAC 与空间音频互斥，开 LDAC 时空间音频不可用
-            renderSetting(tvAudio3dState, false, "LDAC 下不可用", SKELETON_RADIUS_TOGGLE_DP);
+            renderSetting(tvAudio3dState, false, "LDAC 开启时不可用", SKELETON_RADIUS_TOGGLE_DP);
             tvAudio3dState.setSelected(false);
+            if (swAudio3d != null) {
+                swAudio3d.setEnabled(false);
+                swAudio3d.setChecked(false);
+            }
         } else {
             setToggle(tvAudio3dState, state.audio3d);
+            if (swAudio3d != null) {
+                boolean known = state.audio3d >= 0;
+                swAudio3d.setEnabled(known);
+                swAudio3d.setChecked(known && state.audio3d == EarbudCommands.SWITCH_ON);
+            }
         }
 
-        // 快捷操作（芯片文本 = 当前设置，未读取显示骨架屏）
+        // 快捷操作（芯片文本 = 当前设置；未读取时显示骨架屏）
         renderSetting(chipTwiceL, state.pinchTwiceL < 0,
-                pinchTwiceLabel(state.pinchTwiceL), SKELETON_RADIUS_CHIP_DP);
+                state.pinchTwiceL < 0 ? "" : pinchTwiceLabel(state.pinchTwiceL), SKELETON_RADIUS_CHIP_DP);
         renderSetting(chipTwiceR, state.pinchTwiceR < 0,
-                pinchTwiceLabel(state.pinchTwiceR), SKELETON_RADIUS_CHIP_DP);
+                state.pinchTwiceR < 0 ? "" : pinchTwiceLabel(state.pinchTwiceR), SKELETON_RADIUS_CHIP_DP);
         renderSetting(chipThreeL, state.pinchThreeL < 0,
-                EarbudState.pinchThreeText(state.pinchThreeL), SKELETON_RADIUS_CHIP_DP);
+                state.pinchThreeL < 0 ? "" : EarbudState.pinchThreeText(state.pinchThreeL), SKELETON_RADIUS_CHIP_DP);
         renderSetting(chipThreeR, state.pinchThreeR < 0,
-                EarbudState.pinchThreeText(state.pinchThreeR), SKELETON_RADIUS_CHIP_DP);
+                state.pinchThreeR < 0 ? "" : EarbudState.pinchThreeText(state.pinchThreeR), SKELETON_RADIUS_CHIP_DP);
         renderSetting(chipHold, state.holdNormal < 0,
-                EarbudState.holdText(state.holdNormal), SKELETON_RADIUS_CHIP_DP);
+                state.holdNormal < 0 ? "" : EarbudState.holdText(state.holdNormal), SKELETON_RADIUS_CHIP_DP);
         int cycleValue = state.holdCycleL >= 0 ? state.holdCycleL : state.holdCycleR;
-        renderSetting(chipCycle, cycleValue < 0, holdCycleShort(cycleValue), SKELETON_RADIUS_CHIP_DP);
+        renderSetting(chipCycle, cycleValue < 0,
+                cycleValue < 0 ? "" : holdCycleShort(cycleValue), SKELETON_RADIUS_CHIP_DP);
 
         // 开发者选项页：设备信息
         StringBuilder info = new StringBuilder();
@@ -3241,19 +4714,291 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    /** 渲染一列电量：未知显示骨架屏，充电中在下方标注。 */
-    private void renderBattery(TextView tv, ProgressBar bar, TextView stateTv,
-                               int value, boolean charging) {
+    /** 给横向选择按钮建立可动画的填充背景（透明未选中 / 表面色未选中均可）。 */
+    private void setupChoiceAnim(TextView chip, float radiusDp, boolean transparentUnselected) {
+        if (chip == null) {
+            return;
+        }
+        float density = getResources().getDisplayMetrics().density;
+        int selectedBg = themeColor(R.attr.m3Primary);
+        int unselectedBg = transparentUnselected
+                ? (selectedBg & 0x00FFFFFF)
+                : themeColor(R.attr.m3SurfaceContainerHigh);
+        int selectedText = themeColor(R.attr.m3OnPrimary);
+        int unselectedText = themeColor(R.attr.m3OnSurfaceVariant);
+        ChoiceAnim ca = new ChoiceAnim();
+        ca.selectedBg = selectedBg;
+        ca.unselectedBg = unselectedBg;
+        ca.selectedText = selectedText;
+        ca.unselectedText = unselectedText;
+        ca.fill = new GradientDrawable();
+        ca.fill.setShape(GradientDrawable.RECTANGLE);
+        ca.fill.setCornerRadius(radiusDp * density);
+        ca.fill.setColor(unselectedBg);
+        GradientDrawable mask = new GradientDrawable();
+        mask.setShape(GradientDrawable.RECTANGLE);
+        mask.setCornerRadius(radiusDp * density);
+        mask.setColor(Color.WHITE);
+        RippleDrawable ripple = new RippleDrawable(
+                ColorStateList.valueOf(themeColor(R.attr.m3Ripple)), ca.fill, mask);
+        chip.setBackground(ripple);
+        chip.setTextColor(unselectedText);
+        choiceAnims.put(chip, ca);
+    }
+
+    /** 选中态变化时做底色 / 文字颜色插值 + 轻微弹起，避免开关按钮生硬跳变。 */
+    private void applyChoiceSelected(TextView chip, boolean selected) {
+        if (chip == null) {
+            return;
+        }
+        ChoiceAnim ca = choiceAnims.get(chip);
+        if (ca == null) {
+            chip.setSelected(selected);
+            return;
+        }
+        chip.setSelected(selected);
+        if (!ca.initialized) {
+            ca.initialized = true;
+            ca.selected = selected;
+            ca.progress = selected ? 1f : 0f;
+            renderChoiceProgress(chip, ca, ca.progress);
+            return;
+        }
+        if (ca.selected == selected) {
+            return;
+        }
+        ca.selected = selected;
+        float target = selected ? 1f : 0f;
+        float from = ca.progress;
+        if (ca.animator != null) {
+            ca.animator.cancel();
+            ca.animator = null;
+        }
+        if (Math.abs(target - from) < 0.001f) {
+            ca.progress = target;
+            renderChoiceProgress(chip, ca, target);
+        } else {
+            ValueAnimator anim = ValueAnimator.ofFloat(from, target);
+            anim.setDuration(240L);
+            anim.setInterpolator(new DecelerateInterpolator(2.2f));
+            anim.addUpdateListener(a -> {
+                ca.progress = (float) a.getAnimatedValue();
+                renderChoiceProgress(chip, ca, ca.progress);
+            });
+            anim.start();
+            ca.animator = anim;
+        }
+        if (selected) {
+            chip.animate().cancel();
+            chip.setScaleX(0.94f);
+            chip.setScaleY(0.94f);
+            chip.animate().scaleX(1f).scaleY(1f)
+                    .setDuration(240L)
+                    .setInterpolator(new OvershootInterpolator(1.4f))
+                    .start();
+        }
+    }
+
+    private void renderChoiceProgress(TextView chip, ChoiceAnim ca, float progress) {
+        int bg = (Integer) CHOICE_EVALUATOR.evaluate(progress, ca.unselectedBg, ca.selectedBg);
+        int text = (Integer) CHOICE_EVALUATOR.evaluate(progress, ca.unselectedText, ca.selectedText);
+        ca.fill.setColor(bg);
+        chip.setTextColor(text);
+    }
+
+    /** 降噪强度行展开 / 收起：连同顶部间距一起做高度动画，避免突兀伸缩。 */
+    private void setAncLevelExpanded(boolean expand) {
+        if (rowAncLevel == null) {
+            return;
+        }
+        if (ancLevelExpandedTarget != null && ancLevelExpandedTarget == expand) {
+            return;
+        }
+        ancLevelExpandedTarget = expand;
+        if (ancLevelAnimator != null) {
+            ancLevelAnimator.cancel();
+            ancLevelAnimator = null;
+        }
+        final int targetMargin = Math.round(12f * getResources().getDisplayMetrics().density);
+        final ViewGroup.MarginLayoutParams lp =
+                (ViewGroup.MarginLayoutParams) rowAncLevel.getLayoutParams();
+
+        if (expand) {
+            if (rowAncLevel.getVisibility() != View.VISIBLE) {
+                rowAncLevel.setVisibility(View.VISIBLE);
+                lp.height = 0;
+                lp.topMargin = 0;
+                rowAncLevel.setLayoutParams(lp);
+                rowAncLevel.setAlpha(0f);
+            }
+            final int targetHeight = measureAncLevelHeight(true);
+            final int startHeight = Math.max(0, lp.height);
+            final int startMargin = Math.max(0, lp.topMargin);
+            final float startAlpha = rowAncLevel.getAlpha();
+            if (startHeight >= targetHeight && startMargin == targetMargin) {
+                lp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                lp.topMargin = targetMargin;
+                rowAncLevel.setLayoutParams(lp);
+                rowAncLevel.setAlpha(1f);
+                return;
+            }
+            ValueAnimator anim = ValueAnimator.ofFloat(0f, 1f);
+            anim.setDuration(240L);
+            anim.setInterpolator(new DecelerateInterpolator(2.0f));
+            anim.addUpdateListener(a -> {
+                float f = (float) a.getAnimatedValue();
+                ViewGroup.MarginLayoutParams p =
+                        (ViewGroup.MarginLayoutParams) rowAncLevel.getLayoutParams();
+                p.height = Math.round(startHeight + (targetHeight - startHeight) * f);
+                p.topMargin = Math.round(startMargin + (targetMargin - startMargin) * f);
+                rowAncLevel.setLayoutParams(p);
+                rowAncLevel.setAlpha(startAlpha + (1f - startAlpha) * f);
+            });
+            anim.addListener(new AnimatorListenerAdapter() {
+                @Override
+                public void onAnimationEnd(Animator animation) {
+                    if (ancLevelAnimator != animation) {
+                        return;
+                    }
+                    ancLevelAnimator = null;
+                    if (ancLevelExpandedTarget != Boolean.TRUE) {
+                        return;
+                    }
+                    ViewGroup.MarginLayoutParams p =
+                            (ViewGroup.MarginLayoutParams) rowAncLevel.getLayoutParams();
+                    p.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                    p.topMargin = targetMargin;
+                    rowAncLevel.setLayoutParams(p);
+                    rowAncLevel.setAlpha(1f);
+                }
+            });
+            ancLevelAnimator = anim;
+            anim.start();
+        } else {
+            if (rowAncLevel.getVisibility() != View.VISIBLE) {
+                lp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                lp.topMargin = targetMargin;
+                rowAncLevel.setLayoutParams(lp);
+                rowAncLevel.setAlpha(1f);
+                return;
+            }
+            final int targetHeight = measureAncLevelHeight(false);
+            final int startHeight = lp.height >= 0 ? lp.height : targetHeight;
+            final int startMargin = Math.max(0, lp.topMargin);
+            final float startAlpha = rowAncLevel.getAlpha();
+            ValueAnimator anim = ValueAnimator.ofFloat(0f, 1f);
+            anim.setDuration(220L);
+            anim.setInterpolator(new DecelerateInterpolator(2.0f));
+            anim.addUpdateListener(a -> {
+                float f = (float) a.getAnimatedValue();
+                ViewGroup.MarginLayoutParams p =
+                        (ViewGroup.MarginLayoutParams) rowAncLevel.getLayoutParams();
+                p.height = Math.round(startHeight * (1f - f));
+                p.topMargin = Math.round(startMargin * (1f - f));
+                rowAncLevel.setLayoutParams(p);
+                rowAncLevel.setAlpha(startAlpha * (1f - f));
+            });
+            anim.addListener(new AnimatorListenerAdapter() {
+                @Override
+                public void onAnimationEnd(Animator animation) {
+                    if (ancLevelAnimator != animation) {
+                        return;
+                    }
+                    ancLevelAnimator = null;
+                    if (ancLevelExpandedTarget == Boolean.TRUE) {
+                        return;
+                    }
+                    rowAncLevel.setVisibility(View.GONE);
+                    ViewGroup.MarginLayoutParams p =
+                            (ViewGroup.MarginLayoutParams) rowAncLevel.getLayoutParams();
+                    p.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                    p.topMargin = targetMargin;
+                    rowAncLevel.setLayoutParams(p);
+                    rowAncLevel.setAlpha(1f);
+                }
+            });
+            ancLevelAnimator = anim;
+            anim.start();
+        }
+    }
+
+    /** 测量降噪强度行的目标高度（不依赖当前动画高度）。 */
+    private int measureAncLevelHeight(boolean expanding) {
+        int width = rowAncLevel.getWidth();
+        if (width <= 0) {
+            View parent = rowAncLevel.getParent() instanceof View ? (View) rowAncLevel.getParent() : null;
+            int pw = parent != null ? parent.getWidth() : 0;
+            if (pw > 0) {
+                width = pw - parent.getPaddingLeft() - parent.getPaddingRight();
+            }
+        }
+        if (width <= 0) {
+            width = getResources().getDisplayMetrics().widthPixels
+                    - Math.round(64f * getResources().getDisplayMetrics().density);
+        }
+        rowAncLevel.measure(
+                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        int measured = rowAncLevel.getMeasuredHeight();
+        if (measured <= 0) {
+            measured = Math.round(40f * getResources().getDisplayMetrics().density);
+        }
+        if (rowAncLevel.getVisibility() != View.VISIBLE && !expanding) {
+            // 已 GONE 时无法按实际高度测量，按子项固定高度兜底
+            return Math.max(measured, Math.round(40f * getResources().getDisplayMetrics().density));
+        }
+        return measured;
+    }
+
+    /** 降噪卡片图标跟随当前模式变化：关闭 / 降噪 / 通透。 */
+    private void renderAncCardIcon() {
+        if (ivAncIcon == null) {
+            return;
+        }
+        int res;
+        String desc;
+        if (state.ancMode == EarbudCommands.ANC_OFF) {
+            res = R.drawable.ic_anc_off;
+            desc = "降噪关闭";
+        } else if (state.ancMode == EarbudCommands.ANC_TRANSPARENCY) {
+            res = R.drawable.ic_transparency;
+            desc = "通透模式";
+        } else {
+            res = R.drawable.ic_anc_on;
+            desc = "降噪开启";
+        }
+        if (res == lastAncIconRes) {
+            return;
+        }
+        boolean first = lastAncIconRes == 0;
+        lastAncIconRes = res;
+        ivAncIcon.setImageResource(res);
+        ivAncIcon.setContentDescription(desc);
+        if (first) {
+            return;
+        }
+        ivAncIcon.animate().cancel();
+        ivAncIcon.setAlpha(0f);
+        ivAncIcon.setScaleX(0.82f);
+        ivAncIcon.setScaleY(0.82f);
+        ivAncIcon.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                .setDuration(200L)
+                .setInterpolator(new OvershootInterpolator(1.3f))
+                .start();
+    }
+
+    /** 渲染一列电量：未知显示骨架屏。 */
+    private void renderBattery(TextView tv, ProgressBar bar, int value) {
         if (value < 0) {
             showSkeleton(tv, SKELETON_RADIUS_BATTERY_DP);
             bar.setProgress(0);
-            setTextIfChanged(stateTv, "");
             return;
         }
         hideSkeleton(tv);
         setTextIfChanged(tv, value + "%");
-        bar.setProgress(value);
-        setTextIfChanged(stateTv, charging ? "充电中" : "");
+        if (bar.getProgress() != value) {
+            bar.setProgress(value);
+        }
     }
 
     /** 仅在文本确实变化时写入，避免每帧重复 setText 触发重排造成闪烁。 */
@@ -3301,18 +5046,24 @@ public class MainActivity extends AppCompatActivity {
     private static final float SKELETON_RADIUS_TOGGLE_DP = 12f;
     private static final float SKELETON_RADIUS_BATTERY_DP = 8f;
 
-    /** 显示骨架屏：清空文字并叠加微光占位（值未读取时调用，可重复调用）。 */
+    /**
+     * 显示骨架屏：清空文字并叠加占位（值未读取时调用，可重复调用）。
+     * 仅在串口已连接、正在等待读取数据时播放扫光；设备未连接时只显示静态骨架底色。
+     */
     private void showSkeleton(TextView tv, float radiusDp) {
         setTextIfChanged(tv, "");
+        boolean animated = channel != null && channel.isConnected();
         Object tag = tv.getTag();
         ShimmerDrawable d;
         if (tag instanceof ShimmerDrawable) {
             d = (ShimmerDrawable) tag;
+            d.setAnimated(animated);
         } else {
             float density = getResources().getDisplayMetrics().density;
-            d = new ShimmerDrawable(radiusDp * density,
-                    ContextCompat.getColor(this, R.color.skeleton_base),
-                    ContextCompat.getColor(this, R.color.skeleton_highlight));
+            int base = themeColor(R.attr.m3SurfaceContainerHighest);
+            int onSurface = themeColor(R.attr.m3OnSurface);
+            int highlight = (onSurface & 0x00FFFFFF) | 0x30000000;
+            d = new ShimmerDrawable(radiusDp * density, base, highlight, animated);
             tv.setTag(d);
             tv.setForeground(d);
         }
@@ -3365,9 +5116,14 @@ public class MainActivity extends AppCompatActivity {
         if (logBuf.length() > 20000) {
             logBuf.delete(0, 10000);
         }
+        if (currentPage != PAGE_LOG || tvLog == null) {
+            // 日志页不可见时不要 setText，否则每条蓝牙收发日志都会触发整棵树 requestLayout
+            logDirty = true;
+            return;
+        }
         tvLog.setText(logBuf.toString());
-        // 正在选择文本时不自动滚动，避免打断复制；其他页面也不需要滚动
-        if (currentPage == PAGE_LOG && !tvLog.hasSelection()) {
+        logDirty = false;
+        if (!tvLog.hasSelection()) {
             logScroll.post(() -> logScroll.fullScroll(View.FOCUS_DOWN));
         }
     }
@@ -3383,19 +5139,18 @@ public class MainActivity extends AppCompatActivity {
         hiddenList = findViewById(R.id.hidden_components_list);
         cardAnc = findViewById(R.id.card_anc);
         cardSound = findViewById(R.id.card_sound);
-        cardGrip = findViewById(R.id.card_grip);
         editBarAnc = findViewById(R.id.edit_bar_anc);
         editBarSound = findViewById(R.id.edit_bar_sound);
-        editBarGrip = findViewById(R.id.edit_bar_grip);
+        editControlTabCard = findViewById(R.id.edit_control_tab_card);
+        tvEditControlSub = findViewById(R.id.tv_edit_control_sub);
+        btnToggleControlTab = findViewById(R.id.btn_toggle_control_tab);
+        btnToggleControlTab.setOnClickListener(v -> toggleControlTabEntry());
         attachCardDrag(cardAnc);
         attachCardDrag(cardSound);
-        attachCardDrag(cardGrip);
         collectCardClickables(cardAnc);
         collectCardClickables(cardSound);
-        collectCardClickables(cardGrip);
         findViewById(R.id.remove_anc).setOnClickListener(v -> removeHomeComponent(COMP_ANC));
         findViewById(R.id.remove_sound).setOnClickListener(v -> removeHomeComponent(COMP_SOUND));
-        findViewById(R.id.remove_grip).setOnClickListener(v -> removeHomeComponent(COMP_GRIP));
         loadHomeLayout();
         applyHomeLayout();
         renderHomeEditState();
@@ -3418,7 +5173,7 @@ public class MainActivity extends AppCompatActivity {
             return "音效";
         }
         if (COMP_GRIP.equals(id)) {
-            return "捏压操作";
+            return "操控页面";
         }
         return id;
     }
@@ -3430,9 +5185,6 @@ public class MainActivity extends AppCompatActivity {
         if (COMP_SOUND.equals(id)) {
             return cardSound;
         }
-        if (COMP_GRIP.equals(id)) {
-            return cardGrip;
-        }
         return null;
     }
 
@@ -3443,9 +5195,6 @@ public class MainActivity extends AppCompatActivity {
         if (card == cardSound) {
             return COMP_SOUND;
         }
-        if (card == cardGrip) {
-            return COMP_GRIP;
-        }
         return null;
     }
 
@@ -3455,9 +5204,6 @@ public class MainActivity extends AppCompatActivity {
         }
         if (COMP_SOUND.equals(id)) {
             return editBarSound;
-        }
-        if (COMP_GRIP.equals(id)) {
-            return editBarGrip;
         }
         return null;
     }
@@ -3483,7 +5229,7 @@ public class MainActivity extends AppCompatActivity {
         String hiddenStr = sp.getString(KEY_HOME_HIDDEN, "");
         if (hiddenStr != null) {
             for (String s : hiddenStr.split(",")) {
-                if (isKnownComponent(s)) {
+                if (isKnownComponent(s) || COMP_GRIP.equals(s)) {
                     hiddenComponents.add(s);
                 }
             }
@@ -3509,7 +5255,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * 按 homeOrder 把三张控制卡片排进容器。
+     * 按 homeOrder 把降噪与音效两张控制卡片排进容器。
      * 注意：被隐藏的卡片必须留在视图树里（仅设为 GONE），不能从容器摘掉，
      * 否则重启后 onCreate 里 findViewById(chip_eq_* 等卡片子视图) 会返回 null 导致启动闪退。
      */
@@ -3583,8 +5329,11 @@ public class MainActivity extends AppCompatActivity {
         }
         cardAnc.setLongClickable(homeEditing);
         cardSound.setLongClickable(homeEditing);
-        cardGrip.setLongClickable(homeEditing);
         tvEditHint.setVisibility(homeEditing ? View.VISIBLE : View.GONE);
+        if (editControlTabCard != null) {
+            editControlTabCard.setVisibility(homeEditing ? View.VISIBLE : View.GONE);
+        }
+        renderControlTabEdit();
         btnEditHome.setImageResource(homeEditing ? R.drawable.ic_check : R.drawable.ic_edit);
         btnEditHome.setContentDescription(homeEditing ? "完成编辑" : "编辑首页");
         renderHiddenComponents();
@@ -3609,14 +5358,14 @@ public class MainActivity extends AppCompatActivity {
             row.setPadding(0, (int) (4 * density), 0, (int) (4 * density));
             TextView name = new TextView(this);
             name.setText(homeComponentName(id));
-            name.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
+            name.setTextColor(themeColor(R.attr.m3OnSurface));
             name.setTextSize(14);
             row.addView(name, new LinearLayout.LayoutParams(0,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             TextView add = new TextView(this);
             add.setText("添加");
             add.setBackgroundResource(R.drawable.bg_chip);
-            add.setTextColor(ContextCompat.getColor(this, R.color.accent_text));
+            add.setTextColor(themeColor(R.attr.m3Primary));
             add.setTextSize(12);
             add.setGravity(Gravity.CENTER);
             add.setPadding((int) (14 * density), (int) (6 * density),
@@ -3629,8 +5378,43 @@ public class MainActivity extends AppCompatActivity {
         hiddenCard.setVisibility(count > 0 ? View.VISIBLE : View.GONE);
     }
 
+    /** 编辑模式下「操控页面」底部入口的说明与按钮状态。 */
+    private void renderControlTabEdit() {
+        if (tvEditControlSub == null || btnToggleControlTab == null) {
+            return;
+        }
+        boolean hidden = hiddenComponents.contains(COMP_GRIP);
+        tvEditControlSub.setText(hidden
+                ? "已隐藏，不再读取手势设置"
+                : "隐藏后不再读取手势设置");
+        btnToggleControlTab.setText(hidden ? "添加" : "移除");
+        btnToggleControlTab.setSelected(hidden);
+    }
+
+    /** 编辑模式下隐藏 / 恢复底部「操控」入口；隐藏时跳过手势设置读取。 */
+    private void toggleControlTabEntry() {
+        if (!homeEditing) {
+            return;
+        }
+        boolean wasHidden = hiddenComponents.contains(COMP_GRIP);
+        if (wasHidden) {
+            hiddenComponents.remove(COMP_GRIP);
+            appendLog("恢复底部导航入口：操控页面");
+        } else {
+            hiddenComponents.add(COMP_GRIP);
+            appendLog("隐藏底部导航入口：操控页面（跳过手势设置读取）");
+        }
+        persistHomeLayout();
+        applyHomeLayout();
+        renderHomeEditState();
+        applyMainTab();
+        if (wasHidden) {
+            readComponentSettings(COMP_GRIP, 0);
+        }
+    }
+
     private void toggleHomeEdit() {
-        if (currentPage != PAGE_MAIN || flashInProgress) {
+        if (currentPage != PAGE_MAIN || currentMainTab != TAB_DEVICE || flashInProgress) {
             return;
         }
         homeEditing = !homeEditing;
@@ -3647,7 +5431,9 @@ public class MainActivity extends AppCompatActivity {
         clearDragState();
         applyHomeLayout();
         renderHomeEditState();
-        tvPageTitle.setText("我的X5s Pro");
+        if (currentPage == PAGE_MAIN && currentMainTab == TAB_DEVICE) {
+            tvPageTitle.setText("我的X5s Pro");
+        }
     }
 
     private void clearDragState() {
@@ -3736,7 +5522,7 @@ public class MainActivity extends AppCompatActivity {
         ViewGroup g = (ViewGroup) view;
         for (int i = 0; i < g.getChildCount(); i++) {
             View c = g.getChildAt(i);
-            if (c == editBarAnc || c == editBarSound || c == editBarGrip) {
+            if (c == editBarAnc || c == editBarSound) {
                 continue;
             }
             if (c.isClickable()) {
@@ -4102,46 +5888,118 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void renderSuperDoubleTapPage() {
-        if (tvSuperToggle == null) {
+        if (swSuperToggle == null) {
             return;
         }
         boolean enabled = SuperDoubleTap.isEnabled(this);
         boolean xiaomi = SuperDoubleTap.isXiaomiDevice();
-        tvSuperToggle.setText(enabled ? "已开启" : "已关闭");
-        tvSuperToggle.setSelected(enabled);
-        if (xiaomi) {
-            tvSuperAssistantStatus.setText(enabled
-                    ? "请在「语音助手 → 语音蓝牙唤起」中选择「我的X5s Pro」"
-                    : "超级双击已关闭");
-        } else if (enabled) {
-            boolean def = SuperDoubleTap.isDefaultAssistant(this);
-            tvSuperAssistantStatus.setText(def
-                    ? "当前默认语音助手：我的X5s Pro（已生效）"
-                    : "当前默认语音助手：未选择本应用 —— 点击下方按钮选择「我的X5s Pro」");
+        boolean configured = SuperDoubleTap.isConfigured(this);
+        swSuperToggle.setChecked(enabled);
+        if (tvSuperUsageStep1 != null) {
+            tvSuperUsageStep1.setText(xiaomi
+                    ? "打开开关，并在「语音蓝牙唤起」选择本应用"
+                    : "打开开关，并把本应用设为默认语音助手");
+        }
+        if (superConfiguredLast != null && !superConfiguredLast && configured) {
+            Toast.makeText(this, "超级双击已配置成功", Toast.LENGTH_SHORT).show();
+        }
+        superConfiguredLast = configured;
+        if (!enabled) {
+            tvSuperAssistantStatus.setText("超级双击已关闭");
+            tvSuperAssistantBadge.setText("已关闭");
+            tvSuperAssistantHint.setText("开启后配置系统语音助手");
+            applySuperAssistantStatusStyle(false);
+            setVisibleAnimated(btnSuperAssistantSettings, false);
+        } else if (configured) {
+            tvSuperAssistantStatus.setText("已配置成功");
+            tvSuperAssistantBadge.setText("已生效");
+            tvSuperAssistantHint.setText(SuperDoubleTap.lastTriggerAt(this) > 0L
+                    ? "系统已成功唤起，双击耳机即可执行动作"
+                    : "双击耳机即可执行下方所选动作");
+            applySuperAssistantStatusStyle(true);
+            setVisibleAnimated(btnSuperAssistantSettings, false);
         } else {
-            tvSuperAssistantStatus.setText("当前默认语音助手：超级双击已关闭");
-        }
-        if (tvSuperAssistantHint != null) {
+            tvSuperAssistantStatus.setText("还需完成系统设置");
+            tvSuperAssistantBadge.setText("待配置");
             tvSuperAssistantHint.setText(xiaomi
-                    ? "只需在系统设置「语音助手 → 语音蓝牙唤起」中选择「我的X5s Pro」。"
-                    : "系统不允许应用自动把自身设为默认，需要在系统设置里手动选择「我的X5s Pro」"
-                            + "（常见路径：设置 → 应用 → 默认应用 → 数字助理 / 默认语音助手）。");
+                    ? "在系统设置「语音助手 → 语音蓝牙唤起」选择「我的X5s Pro」"
+                    : "将「我的X5s Pro」设为系统默认语音助手");
+            applySuperAssistantStatusStyle(false);
+            btnSuperAssistantSettings.setText("去系统设置");
+            setVisibleAnimated(btnSuperAssistantSettings, true);
         }
-        btnSuperAssistantSettings.setText(xiaomi
-                ? "去系统设置设置「语音蓝牙唤起」"
-                : "去系统设置选择默认语音助手");
-        btnSuperAssistantSettings.setVisibility(enabled ? View.VISIBLE : View.GONE);
         String unlockedAction = SuperDoubleTap.getAction(this, false);
         String lockedAction = SuperDoubleTap.getAction(this, true);
-        chipSuperVolumeUp.setSelected(SuperDoubleTap.ACTION_VOLUME_UP.equals(unlockedAction));
-        chipSuperVolumeDown.setSelected(SuperDoubleTap.ACTION_VOLUME_DOWN.equals(unlockedAction));
-        chipSuperToggleLdac.setSelected(SuperDoubleTap.ACTION_TOGGLE_LDAC.equals(unlockedAction));
-        chipSuperUnlockedOpenApp.setSelected(SuperDoubleTap.ACTION_OPEN_APP.equals(unlockedAction));
-        chipSuperLockedVolumeUp.setSelected(SuperDoubleTap.ACTION_VOLUME_UP.equals(lockedAction));
-        chipSuperLockedVolumeDown.setSelected(SuperDoubleTap.ACTION_VOLUME_DOWN.equals(lockedAction));
-        chipSuperLockedToggleLdac.setSelected(SuperDoubleTap.ACTION_TOGGLE_LDAC.equals(lockedAction));
-        llSuperOpenAppConfig.setVisibility(
-                SuperDoubleTap.ACTION_OPEN_APP.equals(unlockedAction) ? View.VISIBLE : View.GONE);
+        setSuperActionSelected(chipSuperVolumeUp, SuperDoubleTap.ACTION_VOLUME_UP.equals(unlockedAction));
+        setSuperActionSelected(chipSuperVolumeDown, SuperDoubleTap.ACTION_VOLUME_DOWN.equals(unlockedAction));
+        setSuperActionSelected(chipSuperToggleLdac, SuperDoubleTap.ACTION_TOGGLE_LDAC.equals(unlockedAction));
+        setSuperActionSelected(chipSuperUnlockedOpenApp, SuperDoubleTap.ACTION_OPEN_APP.equals(unlockedAction));
+        setSuperActionSelected(chipSuperLockedVolumeUp, SuperDoubleTap.ACTION_VOLUME_UP.equals(lockedAction));
+        setSuperActionSelected(chipSuperLockedVolumeDown, SuperDoubleTap.ACTION_VOLUME_DOWN.equals(lockedAction));
+        setSuperActionSelected(chipSuperLockedToggleLdac, SuperDoubleTap.ACTION_TOGGLE_LDAC.equals(lockedAction));
+        setVisibleAnimated(llSuperOpenAppConfig,
+                SuperDoubleTap.ACTION_OPEN_APP.equals(unlockedAction));
+    }
+
+    /** 超级双击配置状态区的图标 / 标签着色。 */
+    private void applySuperAssistantStatusStyle(boolean configured) {
+        if (flSuperAssistantIcon == null || ivSuperAssistantIcon == null
+                || tvSuperAssistantBadge == null) {
+            return;
+        }
+        int iconBg;
+        int iconTint;
+        int badgeBg;
+        int badgeTint;
+        int iconRes;
+        if (configured) {
+            iconBg = themeColor(R.attr.m3Primary);
+            iconTint = themeColor(R.attr.m3OnPrimary);
+            badgeBg = themeColor(R.attr.m3PrimaryContainer);
+            badgeTint = themeColor(R.attr.m3OnPrimaryContainer);
+            iconRes = R.drawable.ic_check_18;
+        } else if (SuperDoubleTap.isEnabled(this)) {
+            iconBg = themeColor(R.attr.m3TertiaryContainer);
+            iconTint = themeColor(R.attr.m3OnTertiaryContainer);
+            badgeBg = themeColor(R.attr.m3TertiaryContainer);
+            badgeTint = themeColor(R.attr.m3OnTertiaryContainer);
+            iconRes = R.drawable.ic_info;
+        } else {
+            iconBg = themeColor(R.attr.m3SurfaceContainerHighest);
+            iconTint = themeColor(R.attr.m3OnSurfaceVariant);
+            badgeBg = themeColor(R.attr.m3SurfaceContainerHighest);
+            badgeTint = themeColor(R.attr.m3OnSurfaceVariant);
+            iconRes = R.drawable.ic_info;
+        }
+        flSuperAssistantIcon.setBackgroundTintList(ColorStateList.valueOf(iconBg));
+        ivSuperAssistantIcon.setImageResource(iconRes);
+        ivSuperAssistantIcon.setColorFilter(iconTint);
+        tvSuperAssistantBadge.setBackgroundTintList(ColorStateList.valueOf(badgeBg));
+        tvSuperAssistantBadge.setTextColor(badgeTint);
+    }
+
+    /** 设置超级双击动作选项的选中态（仅选中项显示右侧对勾）。 */
+    private void setSuperActionSelected(View tile, boolean selected) {
+        if (tile == null) {
+            return;
+        }
+        tile.setSelected(selected);
+        if (tile instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) tile;
+            if (group.getChildCount() > 0) {
+                View check = group.getChildAt(group.getChildCount() - 1);
+                boolean wasVisible = check.getVisibility() == View.VISIBLE;
+                check.setVisibility(selected ? View.VISIBLE : View.INVISIBLE);
+                if (selected && !wasVisible) {
+                    check.setScaleX(0.5f);
+                    check.setScaleY(0.5f);
+                    check.animate().scaleX(1f).scaleY(1f)
+                            .setDuration(180L)
+                            .setInterpolator(new OvershootInterpolator(1.8f))
+                            .start();
+                }
+            }
+        }
     }
 
     private void openDefaultAssistantSettings() {
@@ -4180,9 +6038,15 @@ public class MainActivity extends AppCompatActivity {
         super.onNewIntent(intent);
         // singleTask：应用已在后台时，桌面快捷菜单通过这里进入
         setIntent(intent);
+        if (welcomeMode) {
+            return;
+        }
         handleShortcutIntent(intent);
         if (!channel.isConnected() && !connecting && hasBtPermission()) {
-            refresh();
+            // 与 onResume 一样延后刷新，避免点开应用瞬间在主线程建链/刷界面
+            pendingResumeRefresh = true;
+            mainHandler.removeCallbacks(resumeRefreshTask);
+            mainHandler.postDelayed(resumeRefreshTask, RESUME_REFRESH_DELAY_MS);
         }
     }
 
@@ -4190,32 +6054,72 @@ public class MainActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         inForeground = true;
-        ensureShortcutsPublished();
-        renderSuperDoubleTapPage();
+        if (welcomeMode) {
+            // 从系统蓝牙/权限设置返回时刷新已配对列表
+            if (!firstResume) {
+                if (hasBtPermission()) {
+                    refreshWelcomeDevices();
+                } else {
+                    renderWelcomePermissionState();
+                }
+                startWelcomeIconRotation();
+            }
+            firstResume = false;
+            return;
+        }
         // 首次进入由 onCreate 负责连接；之后每次从后台回到前台都自动重连/刷新，
         // 省掉手动点「刷新状态」（官方 APP 常会抢占 SPP 导致回来时连接已断）。
         if (firstResume) {
             firstResume = false;
             return;
         }
-        if (!hasBtPermission()) {
-            return;
+        mainHandler.removeCallbacks(resumeRefreshTask);
+        mainHandler.removeCallbacks(resumeShortcutsTask);
+        pendingResumeRefresh = false;
+        if (hasBtPermission()) {
+            reconnectAttempts = 0; // 回前台视为全新一轮重试
+            if (!channel.isConnected()) {
+                appendLog("回到前台，检查耳机连接状态");
+            }
+            // 系统返回转场动画期间不要刷新；等窗口获得焦点后再延迟一小段，
+            // 并留一个兜底定时器，防止个别机型不回调焦点变化。
+            pendingResumeRefresh = true;
+            mainHandler.postDelayed(resumeRefreshTask, RESUME_REFRESH_FALLBACK_MS);
         }
-        reconnectAttempts = 0; // 回前台视为全新一轮重试
-        if (!channel.isConnected()) {
-            appendLog("回到前台，自动重新连接耳机");
+        if (shortcutsEnabled) {
+            mainHandler.postDelayed(resumeShortcutsTask, 1600L);
         }
-        refresh();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && pendingResumeRefresh) {
+            mainHandler.removeCallbacks(resumeRefreshTask);
+            mainHandler.postDelayed(resumeRefreshTask, RESUME_REFRESH_DELAY_MS);
+        }
     }
 
     @Override
     protected void onStop() {
         super.onStop();
         inForeground = false;
+        if (welcomeMode) {
+            stopWelcomeIconRotation();
+            return;
+        }
         // 退到后台只停「重连」，不断开既有连接：
         // 空闲的 SPP socket 阻塞在 read() 上几乎不耗电，真正的耗电来自反复建链；
         // 保留连接可以让「切出去两三秒再回来」立刻恢复，不必重新握手。
         mainHandler.removeCallbacks(reconnectTask);
+        mainHandler.removeCallbacks(resumeRefreshTask);
+        mainHandler.removeCallbacks(resumeShortcutsTask);
+        mainHandler.removeCallbacks(bannerCollapseTask);
+        pendingResumeRefresh = false;
+        if (channel.isConnected() && !bannerCollapsed) {
+            // 回前台时保持折叠态，下拉才展开
+            hideBannerImmediately();
+        }
         reconnectAttempts = 0;
         if (!flashInProgress && !channel.isConnected() && !connecting) {
             // 后台期间连接已断：不在后台重试，回前台由 onResume → refresh 连一次
@@ -4226,11 +6130,21 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        stopWelcomeIconRotation();
         if (activeInstance != null && activeInstance.get() == this) {
             activeInstance = null;
         }
         mainHandler.removeCallbacks(reconnectTask);
         mainHandler.removeCallbacks(pendingAncTimeout);
+        mainHandler.removeCallbacks(resumeRefreshTask);
+        mainHandler.removeCallbacks(resumeShortcutsTask);
+        mainHandler.removeCallbacks(bannerCollapseTask);
+        mainHandler.removeCallbacks(uiUpdateTask);
+        ioExecutor.shutdownNow();
+        if (ancLevelAnimator != null) {
+            ancLevelAnimator.cancel();
+            ancLevelAnimator = null;
+        }
         if (flashCountdown != null) {
             mainHandler.removeCallbacks(flashCountdown);
             flashCountdown = null;

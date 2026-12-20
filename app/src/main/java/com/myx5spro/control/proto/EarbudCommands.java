@@ -618,9 +618,8 @@ public final class EarbudCommands {
      *   <li>{@code 2B 39} 查询应答（本固件实测不应答，保留兼容）。</li>
      * </ul>
      *
-     * <p>注意：<b>tag=3 不是充电状态</b>。实测未充电时 tag3 恒为 {@code 64 64 00}，
-     * 与电量、充电均无关（不同电量采样一致）；旧版把「非 0」当充电导致左右耳恒显示充电中。
-     * 充电位的真实编码待耳机入盒充电时抓帧确认，确认前一律按未充电显示。
+     * <p>注意：<b>tag=3 含义未确认</b>。实测 tag3 恒为 {@code 64 64 00}，
+     * 与电量无关，不能当作充电状态，本应用不映射任何充电状态 UI。
      * 设备名不在这里猜：握手 01 07 应答的 tag1 是版本串（曾把 "5.3.2.27" 当设备名），
      * 设备名以 SPP 连接回调的蓝牙名为准（onConnected）。
      */
@@ -649,7 +648,7 @@ public final class EarbudCommands {
                 int caseB = t.value[2] & 0xFF;
                 st.batteryCase = (caseB == 0xFF || caseB > 100) ? -1 : caseB;
             } else if (t.tag == 3 && t.value.length == 3) {
-                // 编码未知（未充电时恒 64 64 00），不映射任何状态，留日志待抓充电样本
+                // 编码含义未知（恒 64 64 00），不映射任何状态，仅留日志
                 diag.append(" tag3(未知)=").append(MbbProtocol.hex(t.value));
             }
         }

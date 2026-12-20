@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 系统动态取色 Overlay：仅在 Android 12+ 且用户选择「跟随系统取色」时应用 -->
+    <style name="ThemeOverlay.Earbuds.Dynamic" parent="">
+        <item name="m3Primary">@color/dyn_primary</item>
+        <item name="m3OnPrimary">@color/dyn_on_primary</item>
+        <item name="m3PrimaryContainer">@color/dyn_primary_container</item>
+        <item name="m3OnPrimaryContainer">@color/dyn_on_primary_container</item>
+        <item name="m3Secondary">@color/dyn_secondary</item>
+        <item name="m3OnSecondary">@color/dyn_on_secondary</item>
+        <item name="m3SecondaryContainer">@color/dyn_secondary_container</item>
+        <item name="m3OnSecondaryContainer">@color/dyn_on_secondary_container</item>
+        <item name="m3Tertiary">@color/dyn_tertiary</item>
+        <item name="m3OnTertiary">@color/dyn_on_tertiary</item>
+        <item name="m3TertiaryContainer">@color/dyn_tertiary_container</item>
+        <item name="m3OnTertiaryContainer">@color/dyn_on_tertiary_container</item>
+        <item name="m3Surface">@color/dyn_surface</item>
+        <item name="m3SurfaceContainerLowest">@color/dyn_surface_container_lowest</item>
+        <item name="m3SurfaceContainerLow">@color/dyn_surface_container_low</item>
+        <item name="m3SurfaceContainer">@color/dyn_surface_container</item>
+        <item name="m3SurfaceContainerHigh">@color/dyn_surface_container_high</item>
+        <item name="m3SurfaceContainerHighest">@color/dyn_surface_container_highest</item>
+        <item name="m3OnSurface">@color/dyn_on_surface</item>
+        <item name="m3OnSurfaceVariant">@color/dyn_on_surface_variant</item>
+        <item name="m3Outline">@color/dyn_outline</item>
+        <item name="m3OutlineVariant">@color/dyn_outline_variant</item>
+        <item name="m3Divider">@color/dyn_divider</item>
+        <item name="m3Error">@color/dyn_error</item>
+        <item name="m3PrimaryPressed">@color/dyn_primary_pressed</item>
+        <item name="m3Ripple">@color/dyn_ripple</item>
+        <item name="colorPrimary">@color/dyn_primary</item>
+        <item name="colorPrimaryDark">@color/dyn_surface</item>
+        <item name="colorAccent">@color/dyn_primary</item>
+        <item name="colorControlActivated">@color/dyn_primary</item>
+        <item name="colorControlNormal">@color/dyn_outline</item>
+        <item name="colorButtonNormal">@color/dyn_primary</item>
+        <item name="colorError">@color/dyn_error</item>
+        <item name="android:colorBackground">@color/dyn_surface</item>
+        <item name="android:windowBackground">@color/dyn_surface</item>
+        <item name="android:statusBarColor">@color/dyn_surface</item>
+        <item name="android:navigationBarColor">@color/dyn_surface</item>
+    </style>
+</resources>

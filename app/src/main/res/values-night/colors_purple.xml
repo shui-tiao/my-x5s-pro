@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 可选配色：经典紫（暗色） -->
+    <color name="purple_bg">#141218</color>
+    <color name="purple_surface">#1D1B20</color>
+    <color name="purple_surface_alt">#211F26</color>
+    <color name="purple_surface_high">#2B2930</color>
+    <color name="purple_stroke">#49454F</color>
+    <color name="purple_divider">#49454F</color>
+    <color name="purple_text_primary">#E6E0E9</color>
+    <color name="purple_text_secondary">#CAC4D0</color>
+    <color name="purple_text_tertiary">#938F99</color>
+    <color name="purple_accent_pressed">#BFA9F0</color>
+    <color name="purple_danger">#F2B8B5</color>
+    <color name="purple_m3_primary">#D0BCFF</color>
+    <color name="purple_m3_on_primary">#381E72</color>
+    <color name="purple_m3_primary_container">#4F378B</color>
+    <color name="purple_m3_on_primary_container">#EADDFF</color>
+    <color name="purple_m3_secondary">#CCC2DC</color>
+    <color name="purple_m3_on_secondary">#332D41</color>
+    <color name="purple_m3_secondary_container">#4A4458</color>
+    <color name="purple_m3_on_secondary_container">#E8DEF8</color>
+    <color name="purple_m3_tertiary">#EFB8C8</color>
+    <color name="purple_m3_on_tertiary">#492532</color>
+    <color name="purple_m3_tertiary_container">#633B48</color>
+    <color name="purple_m3_on_tertiary_container">#FFD8E4</color>
+    <color name="purple_m3_surface_container_lowest">#0F0D13</color>
+    <color name="purple_m3_surface_container_highest">#36343B</color>
+    <color name="purple_m3_outline">#938F99</color>
+    <color name="purple_m3_ripple">#33D0BCFF</color>
+</resources>

@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 可选「经典紫」配色 Overlay：在松石绿默认主题上覆盖 M3 颜色角色 -->
+    <style name="ThemeOverlay.Earbuds.Purple" parent="">
+        <item name="m3Primary">@color/purple_m3_primary</item>
+        <item name="m3OnPrimary">@color/purple_m3_on_primary</item>
+        <item name="m3PrimaryContainer">@color/purple_m3_primary_container</item>
+        <item name="m3OnPrimaryContainer">@color/purple_m3_on_primary_container</item>
+        <item name="m3Secondary">@color/purple_m3_secondary</item>
+        <item name="m3OnSecondary">@color/purple_m3_on_secondary</item>
+        <item name="m3SecondaryContainer">@color/purple_m3_secondary_container</item>
+        <item name="m3OnSecondaryContainer">@color/purple_m3_on_secondary_container</item>
+        <item name="m3Tertiary">@color/purple_m3_tertiary</item>
+        <item name="m3OnTertiary">@color/purple_m3_on_tertiary</item>
+        <item name="m3TertiaryContainer">@color/purple_m3_tertiary_container</item>
+        <item name="m3OnTertiaryContainer">@color/purple_m3_on_tertiary_container</item>
+        <item name="m3Surface">@color/purple_bg</item>
+        <item name="m3SurfaceContainerLowest">@color/purple_m3_surface_container_lowest</item>
+        <item name="m3SurfaceContainerLow">@color/purple_surface</item>
+        <item name="m3SurfaceContainer">@color/purple_surface_alt</item>
+        <item name="m3SurfaceContainerHigh">@color/purple_surface_high</item>
+        <item name="m3SurfaceContainerHighest">@color/purple_m3_surface_container_highest</item>
+        <item name="m3OnSurface">@color/purple_text_primary</item>
+        <item name="m3OnSurfaceVariant">@color/purple_text_secondary</item>
+        <item name="m3Outline">@color/purple_m3_outline</item>
+        <item name="m3OutlineVariant">@color/purple_stroke</item>
+        <item name="m3Divider">@color/purple_divider</item>
+        <item name="m3Error">@color/purple_danger</item>
+        <item name="m3PrimaryPressed">@color/purple_accent_pressed</item>
+        <item name="m3Ripple">@color/purple_m3_ripple</item>
+        <item name="colorPrimary">@color/purple_m3_primary</item>
+        <item name="colorPrimaryDark">@color/purple_bg</item>
+        <item name="colorAccent">@color/purple_m3_primary</item>
+        <item name="colorControlActivated">@color/purple_m3_primary</item>
+        <item name="colorControlNormal">@color/purple_m3_outline</item>
+        <item name="colorButtonNormal">@color/purple_m3_primary</item>
+        <item name="colorError">@color/purple_danger</item>
+        <item name="android:colorBackground">@color/purple_bg</item>
+        <item name="android:windowBackground">@color/purple_bg</item>
+        <item name="android:statusBarColor">@color/purple_bg</item>
+        <item name="android:navigationBarColor">@color/purple_bg</item>
+    </style>
+</resources>

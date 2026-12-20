@@ -7,10 +7,6 @@ public final class EarbudState {
     public int batteryLeft = -1;
     public int batteryRight = -1;
     public int batteryCase = -1;
-    /** 充电状态：0 未充电，1 充电中。 */
-    public boolean chargingLeft;
-    public boolean chargingRight;
-    public boolean chargingCase;
 
     /** 降噪模式：0=关闭, 1=降噪, 2=透传。 */
     public int ancMode = -1;

@@ -41,6 +41,7 @@ public final class SuperDoubleTap {
     private static final String KEY_OPEN_APP_TARGET = "super_double_tap_open_app_target";
     private static final String KEY_LAST_ADDRESS = "last_device_address";
     private static final String KEY_LAST_LDAC = "last_ldac_on";
+    private static final String KEY_LAST_TRIGGER_AT = "super_double_tap_last_trigger_at";
 
     public static final String ACTION_VOLUME_UP = "volume_up";
     public static final String ACTION_VOLUME_DOWN = "volume_down";
@@ -172,8 +173,15 @@ public final class SuperDoubleTap {
                 : PackageManager.COMPONENT_ENABLED_STATE_DISABLED;
         for (Class<?> c : new Class<?>[]{SuperDoubleTapVoiceService.class, SuperDoubleTapSessionService.class, SuperDoubleTapRecognitionService.class, SuperDoubleTapAssistActivity.class}) {
             try {
-                pm.setComponentEnabledSetting(new ComponentName(ctx, c), state,
-                        PackageManager.DONT_KILL_APP);
+                ComponentName cn = new ComponentName(ctx, c);
+                int current = pm.getComponentEnabledSetting(cn);
+                int expected = state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                        ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                        : PackageManager.COMPONENT_ENABLED_STATE_DISABLED;
+                if (current == expected) {
+                    continue;
+                }
+                pm.setComponentEnabledSetting(cn, state, PackageManager.DONT_KILL_APP);
             } catch (Exception ignored) {
             }
         }
@@ -200,6 +208,52 @@ public final class SuperDoubleTap {
         } catch (Throwable ignored) {
         }
         return false;
+    }
+
+    /** 系统实际唤起过一次超级双击：作为小米「语音蓝牙唤起」已生效的可靠证据。 */
+    public static void markTriggered(Context ctx) {
+        if (!isEnabled(ctx)) {
+            return;
+        }
+        prefs(ctx).edit().putLong(KEY_LAST_TRIGGER_AT, System.currentTimeMillis()).apply();
+    }
+
+    public static long lastTriggerAt(Context ctx) {
+        return prefs(ctx).getLong(KEY_LAST_TRIGGER_AT, 0L);
+    }
+
+    /** 超级双击是否已完成系统侧配置（默认助手 / 小米语音蓝牙唤起 / 已成功触发过）。 */
+    public static boolean isConfigured(Context ctx) {
+        if (!isEnabled(ctx)) {
+            return false;
+        }
+        if (isDefaultAssistant(ctx)) {
+            return true;
+        }
+        if (isXiaomiDevice()) {
+            if (isVoiceCommandTarget(ctx)) {
+                return true;
+            }
+            // HyperOS 的「语音蓝牙唤起」选择结果不一定写入标准 Secure 设置；
+            // 只要系统真正路由到过本应用一次，就说明配置已生效。
+            return lastTriggerAt(ctx) > 0L;
+        }
+        return false;
+    }
+
+    /** 小米蓝牙语音键（ACTION_VOICE_COMMAND / VOICE_LAUNCH）当前首选处理者是否为本应用。 */
+    private static boolean isVoiceCommandTarget(Context ctx) {
+        try {
+            Intent intent = new Intent(Intent.ACTION_VOICE_COMMAND);
+            intent.addCategory(Intent.CATEGORY_DEFAULT);
+            intent.addCategory("android.intent.category.VOICE_LAUNCH");
+            android.content.pm.ResolveInfo ri = ctx.getPackageManager()
+                    .resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY);
+            return ri != null && ri.activityInfo != null
+                    && ctx.getPackageName().equals(ri.activityInfo.packageName);
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     /** 当前默认语音助手是否为本应用。 */

@@ -18,6 +18,7 @@ public class SuperDoubleTapAssistActivity extends Activity {
             setShowWhenLocked(true);
         }
         if (SuperDoubleTap.isEnabled(this)) {
+            SuperDoubleTap.markTriggered(this);
             SuperDoubleTap.execute(this, SuperDoubleTap.getActionForCurrentState(this), null);
         }
         finish();

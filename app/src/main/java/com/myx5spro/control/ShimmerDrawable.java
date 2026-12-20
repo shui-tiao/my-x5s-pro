@@ -14,16 +14,31 @@ import android.graphics.drawable.Animatable;
 import android.graphics.drawable.Drawable;
 import android.view.animation.LinearInterpolator;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Set;
+import java.util.WeakHashMap;
+
 /**
  * 骨架屏占位：圆角矩形底色 + 一条从左到右循环扫过的高光带（shimmer）。
  *
  * <p>作为 View 的前景（foreground）叠在清空文字的 TextView 上，
- * 数据读回后由调用方移除并播放渐显动效。视图不可见时自动暂停动画，避免后台耗电。
+ * 数据读回后由调用方移除并播放渐显动效。设备未连接时只画静态占位底色，
+ * 不启动扫光动画。
+ *
+ * <p>所有可见的 shimmer 共用一个 ValueAnimator：即使回前台后整页有十几个
+ * 未读占位同时显示，也只产生一个动画回调，避免每帧驱动十几个动画造成掉帧。
+ * 视图不可见时自动从共享动画中移除，避免后台耗电。
  */
 public class ShimmerDrawable extends Drawable implements Animatable {
 
     /** 一次扫光周期（毫秒）。 */
     private static final long SWEEP_DURATION_MS = 1300L;
+
+    private static final Set<ShimmerDrawable> ACTIVE =
+            Collections.newSetFromMap(new WeakHashMap<ShimmerDrawable, Boolean>());
+    private static ValueAnimator sharedAnimator;
+    private static float sharedFraction;
 
     private final Paint basePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint highlightPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -32,16 +47,73 @@ public class ShimmerDrawable extends Drawable implements Animatable {
 
     private LinearGradient shader;
     private final Matrix shaderMatrix = new Matrix();
-    private float fraction;
     private boolean running;
-    private ValueAnimator animator;
+    private boolean animated;
 
     public ShimmerDrawable(float radiusPx, int baseColor, int highlightColor) {
+        this(radiusPx, baseColor, highlightColor, true);
+    }
+
+    public ShimmerDrawable(float radiusPx, int baseColor, int highlightColor, boolean animated) {
         this.radiusPx = radiusPx;
         this.highlightColor = highlightColor;
+        this.animated = animated;
         basePaint.setColor(baseColor);
         basePaint.setStyle(Paint.Style.FILL);
         highlightPaint.setStyle(Paint.Style.FILL);
+    }
+
+    /** 切换是否播放扫光动画：未连接设备时只保留静态骨架底色。 */
+    public void setAnimated(boolean animated) {
+        if (this.animated == animated) {
+            return;
+        }
+        this.animated = animated;
+        if (animated) {
+            if (running && isVisible()) {
+                registerActive();
+            }
+        } else {
+            unregisterActive();
+        }
+        invalidateSelf();
+    }
+
+    public boolean isAnimated() {
+        return animated;
+    }
+
+    private static void ensureSharedAnimator() {
+        if (sharedAnimator != null) {
+            return;
+        }
+        sharedAnimator = ValueAnimator.ofFloat(0f, 1f);
+        sharedAnimator.setDuration(SWEEP_DURATION_MS);
+        sharedAnimator.setInterpolator(new LinearInterpolator());
+        sharedAnimator.setRepeatCount(ValueAnimator.INFINITE);
+        sharedAnimator.setRepeatMode(ValueAnimator.RESTART);
+        sharedAnimator.addUpdateListener(a -> {
+            sharedFraction = (float) a.getAnimatedValue();
+            for (ShimmerDrawable d : new ArrayList<>(ACTIVE)) {
+                d.invalidateSelf();
+            }
+        });
+    }
+
+    private void registerActive() {
+        ACTIVE.add(this);
+        ensureSharedAnimator();
+        if (!sharedAnimator.isRunning()) {
+            sharedAnimator.start();
+        }
+        invalidateSelf();
+    }
+
+    private void unregisterActive() {
+        ACTIVE.remove(this);
+        if (ACTIVE.isEmpty() && sharedAnimator != null && sharedAnimator.isRunning()) {
+            sharedAnimator.cancel();
+        }
     }
 
     @Override
@@ -66,9 +138,9 @@ public class ShimmerDrawable extends Drawable implements Animatable {
         }
         float r = Math.min(radiusPx, b.height() / 2f);
         canvas.drawRoundRect(b.left, b.top, b.right, b.bottom, r, r, basePaint);
-        if (shader != null) {
+        if (animated && shader != null) {
             // 高光带中心从 -width 扫到 +width，保证完整进出画面
-            float translate = (fraction * 2f - 1f) * b.width();
+            float translate = (sharedFraction * 2f - 1f) * b.width();
             shaderMatrix.setTranslate(b.left + translate, 0);
             shader.setLocalMatrix(shaderMatrix);
             canvas.drawRoundRect(b.left, b.top, b.right, b.bottom, r, r, highlightPaint);
@@ -78,54 +150,33 @@ public class ShimmerDrawable extends Drawable implements Animatable {
     @Override
     public void start() {
         running = true;
-        if (isVisible()) {
-            ensureAnimator();
-            if (!animator.isRunning()) {
-                animator.start();
-            }
+        if (animated && isVisible()) {
+            registerActive();
         }
     }
 
     @Override
     public void stop() {
         running = false;
-        if (animator != null) {
-            animator.cancel();
-        }
+        unregisterActive();
     }
 
     @Override
     public boolean isRunning() {
-        return animator != null && animator.isRunning();
+        return running && animated && isVisible() && ACTIVE.contains(this);
     }
 
     @Override
     public boolean setVisible(boolean visible, boolean restart) {
         boolean changed = super.setVisible(visible, restart);
-        if (visible && running) {
-            ensureAnimator();
-            if (!animator.isRunning()) {
-                animator.start();
+        if (visible) {
+            if (running && animated) {
+                registerActive();
             }
-        } else if (!visible && animator != null) {
-            animator.cancel();
+        } else {
+            unregisterActive();
         }
         return changed;
-    }
-
-    private void ensureAnimator() {
-        if (animator != null) {
-            return;
-        }
-        animator = ValueAnimator.ofFloat(0f, 1f);
-        animator.setDuration(SWEEP_DURATION_MS);
-        animator.setInterpolator(new LinearInterpolator());
-        animator.setRepeatCount(ValueAnimator.INFINITE);
-        animator.setRepeatMode(ValueAnimator.RESTART);
-        animator.addUpdateListener(a -> {
-            fraction = (float) a.getAnimatedValue();
-            invalidateSelf();
-        });
     }
 
     @Override
