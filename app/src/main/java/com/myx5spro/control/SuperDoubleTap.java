@@ -102,7 +102,7 @@ public final class SuperDoubleTap {
         int state = enabled
                 ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED
                 : PackageManager.COMPONENT_ENABLED_STATE_DISABLED;
-        for (Class<?> c : new Class<?>[]{SuperDoubleTapVoiceService.class, SuperDoubleTapSessionService.class, SuperDoubleTapAssistActivity.class}) {
+        for (Class<?> c : new Class<?>[]{SuperDoubleTapVoiceService.class, SuperDoubleTapSessionService.class, SuperDoubleTapRecognitionService.class, SuperDoubleTapAssistActivity.class}) {
             try {
                 pm.setComponentEnabledSetting(new ComponentName(ctx, c), state,
                         PackageManager.DONT_KILL_APP);

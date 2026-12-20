@@ -3,6 +3,11 @@
 本项目的所有重要变更将记录在此文件中。
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.3.4] - 2026-12-20
+
+### 修复
+- 修复在系统「默认数字助理应用」中选中「我的X5s Pro」后返回上一级立即变回「无」的问题：`voice-interaction-service` 声明缺少系统校验必需的 `recognitionService`，已补充一个不占用麦克风的占位 `RecognitionService`，并随总开关一起启用/禁用。
+
 ## [1.3.3] - 2026-12-20
 
 ### 修复

@@ -2,6 +2,7 @@
 <!-- 超级双击：声明本应用的语音交互服务支持 Assist，系统才会把它列为「默认数字助理应用」候选 -->
 <voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:sessionService="com.myx5spro.control.SuperDoubleTapSessionService"
+    android:recognitionService="com.myx5spro.control.SuperDoubleTapRecognitionService"
     android:settingsActivity="com.myx5spro.control.MainActivity"
     android:supportsAssist="true"
     android:supportsLaunchVoiceAssistFromKeyguard="true"
