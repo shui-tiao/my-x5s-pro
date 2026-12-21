@@ -2226,6 +2226,11 @@ public class MainActivity extends AppCompatActivity {
             systemConnected = false;
             return false;
         }
+        // 已经通过 ACL 广播或 SPP 连接确认系统连着耳机时直接采信，避免 Profile 列表
+        // 偶发为空时把已连接误判成断开（断开时 ACL_DISCONNECTED 会把该值置回 false）。
+        if (Boolean.TRUE.equals(systemConnected)) {
+            return true;
+        }
         boolean queried = false;
         int[] profiles;
         if (Build.VERSION.SDK_INT >= 33) {
@@ -2258,6 +2263,24 @@ public class MainActivity extends AppCompatActivity {
             // 没有蓝牙权限时退回 ACL 广播状态
         }
         if (queried) {
+            // 部分系统对第三方应用返回的 Profile 设备列表可能为空，
+            // 退而检查音频 Profile 的整体连接状态（A2DP / HFP / LE Audio）。
+            for (int profile : profiles) {
+                if (profile != BluetoothProfile.A2DP && profile != BluetoothProfile.HEADSET
+                        && (Build.VERSION.SDK_INT < 33 || profile != BluetoothProfile.LE_AUDIO)) {
+                    continue;
+                }
+                try {
+                    if (adapter.getProfileConnectionState(profile)
+                            == BluetoothProfile.STATE_CONNECTED) {
+                        systemConnected = true;
+                        systemConnectedAt = System.currentTimeMillis();
+                        return true;
+                    }
+                } catch (Exception ignored) {
+                    // 该机型不支持此 Profile，继续查下一个
+                }
+            }
             // ACL_CONNECTED 刚触发时音频 Profile 可能晚几百毫秒才就绪，给短暂宽限期
             if (Boolean.TRUE.equals(systemConnected)
                     && System.currentTimeMillis() - systemConnectedAt < 4000L) {
@@ -2333,17 +2356,9 @@ public class MainActivity extends AppCompatActivity {
         if (device == null) {
             return;
         }
-        if (!isSystemBluetoothConnected(device)) {
-            // 系统蓝牙都没连上耳机时不尝试建链，直接展示未连接；等系统连上后 ACL 广播会自动触发连接
-            mainHandler.removeCallbacks(reconnectTask);
-            reconnectAttempts = 0;
-            target = device;
-            connecting = false;
-            bannerMsg = null;
-            updateBanner();
-            appendLog("系统蓝牙未连接耳机，暂不建立连接");
-            return;
-        }
+        // 不在这里用 Profile 查询结果拦截建链：部分 HyperOS / Android 版本对第三方应用
+        // 返回空的 getConnectedDevices 列表，系统明明已连接却会误判成未连接。
+        // 直接尝试 SPP，失败后由 onDisconnected → scheduleAutoReconnect 再结合系统状态决定是否重试。
         mainHandler.removeCallbacks(reconnectTask);
         target = device;
         connecting = true;
