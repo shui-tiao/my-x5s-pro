@@ -31,6 +31,11 @@ import android.media.AudioManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.TextPaint;
+import android.text.method.LinkMovementMethod;
+import android.text.style.ClickableSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -416,6 +421,9 @@ public class MainActivity extends AppCompatActivity {
     /** 「检查更新」跳转的发布页（GitHub Releases）。 */
     private static final String RELEASE_PAGE_URL =
             "https://github.com/shui-tiao/my-x5s-pro/releases/latest";
+    /** 项目主页（GitHub 仓库）。 */
+    private static final String PROJECT_PAGE_URL =
+            "https://github.com/shui-tiao/my-x5s-pro";
     /** 桌面图标长按快捷菜单：Intent action 与模式 extra（详见 applyShortcutState）。 */
     private static final String ACTION_SET_ANC = "com.myx5spro.control.action.SET_ANC";
     private static final String EXTRA_ANC_MODE = "anc_mode";
@@ -840,6 +848,7 @@ public class MainActivity extends AppCompatActivity {
         TextView tvAboutVersion = findViewById(R.id.tv_about_version);
         tvAboutVersion.setText("当前版本 " + versionName() + "（versionCode " + versionCode() + "）");
         findViewById(R.id.row_check_update).setOnClickListener(v -> openReleasePage());
+        setupFooterLink();
 
         // ---- 设置页：桌面长按快捷菜单（默认开启）----
         shortcutsEnabled = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
@@ -4593,16 +4602,54 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    /** 设置页页脚：标语后追加可点击的「了解更多」，点击打开项目主页。 */
+    private void setupFooterLink() {
+        TextView footer = findViewById(R.id.tv_footer);
+        if (footer == null) {
+            return;
+        }
+        final String base = "离线开放的X5s Pro耳机工具";
+        final String link = "了解更多";
+        SpannableString text = new SpannableString(base + " · " + link);
+        int start = base.length() + 3;
+        text.setSpan(new ClickableSpan() {
+            @Override
+            public void onClick(@NonNull View widget) {
+                openProjectPage();
+            }
+
+            @Override
+            public void updateDrawState(@NonNull TextPaint ds) {
+                ds.setColor(themeColor(R.attr.m3Primary));
+                ds.setUnderlineText(false);
+                ds.setFakeBoldText(true);
+            }
+        }, start, start + link.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        footer.setText(text);
+        footer.setMovementMethod(LinkMovementMethod.getInstance());
+        footer.setHighlightColor(Color.TRANSPARENT);
+    }
+
     /** 在系统浏览器打开 GitHub Releases 页面（检查更新）。 */
     private void openReleasePage() {
-        Intent i = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(RELEASE_PAGE_URL));
+        openBrowser(RELEASE_PAGE_URL);
+    }
+
+    /** 在系统浏览器打开项目主页。 */
+    private void openProjectPage() {
+        openBrowser(PROJECT_PAGE_URL);
+    }
+
+    /** 用系统浏览器打开链接，失败时弹窗给出地址。 */
+    private void openBrowser(String url) {
+        Intent i = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url));
         i.addCategory(Intent.CATEGORY_BROWSABLE);
         try {
             startActivity(i);
         } catch (Exception e) {
             new AlertDialog.Builder(this)
                     .setTitle("无法打开浏览器")
-                    .setMessage("请手动访问：\n" + RELEASE_PAGE_URL)
+                    .setMessage("请手动访问：\n" + url)
                     .setPositiveButton("知道了", null)
                     .show();
         }

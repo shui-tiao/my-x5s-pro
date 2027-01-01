@@ -2032,11 +2032,12 @@
                     </LinearLayout>
 
                     <TextView
+                        android:id="@+id/tv_footer"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="24dp"
                         android:gravity="center"
-                        android:text="不依赖荣耀智慧空间"
+                        android:text="离线开放的X5s Pro耳机工具 · 了解更多"
                         android:textColor="?attr/m3Outline"
                         android:textSize="12sp" />
                 </LinearLayout>
